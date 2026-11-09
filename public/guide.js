@@ -4,13 +4,16 @@ import { copyText } from './clipboard.js';
 // It walks through every screen people met while connecting real accounts, including the ones that went wrong.
 
 const SECTIONS = {
+  start: 'Start here',
   meta: 'Facebook & Instagram',
   youtube: 'YouTube',
   tiktok: 'TikTok',
+  posting: 'Posting',
   problems: 'Problems',
 };
 
 const ADMIN_SECTIONS = {
+  people: 'Add a person',
   'setup-meta': 'Setup: Meta',
   'setup-google': 'Setup: Google',
   'setup-tiktok': 'Setup: TikTok',
@@ -21,7 +24,7 @@ const META_PERMISSIONS = ['pages_show_list', 'pages_read_engagement', 'pages_man
 export function viewGuide(view, sub, { h, appState, toast }) {
   const isAdmin = appState.user.isAdmin;
   const sections = isAdmin ? { ...SECTIONS, ...ADMIN_SECTIONS } : SECTIONS;
-  const section = sections[sub] ? sub : 'meta';
+  const section = sections[sub] ? sub : 'start';
   const b = (text) => h('strong', {}, text);
   const link = (text, href) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
 
@@ -92,7 +95,7 @@ export function viewGuide(view, sub, { h, appState, toast }) {
 
   function limitNote() {
     if (appState.accountLimit == null) return null;
-    return note(b(`Your limit is ${appState.accountLimit} ${appState.accountLimit === 1 ? 'account' : 'accounts'}, and you have ${appState.accounts.length} connected. `), 'Each Facebook Page, Instagram account, YouTube channel, and TikTok account counts as one. Your admin can raise it.');
+    return note(b(`Your limit is ${appState.accountLimit} ${appState.accountLimit === 1 ? 'account' : 'accounts'}, and you have ${appState.accounts.length} connected. `), 'Each Facebook Page, Instagram account, YouTube channel, and TikTok account counts as one, so one Meta sign-in can use two. Your admin can raise it.');
   }
 
   function connectAction(configured, url, label, setupSection) {
@@ -114,6 +117,173 @@ export function viewGuide(view, sub, { h, appState, toast }) {
       h('span', {}, configured ? 'Start at Part 1 and follow each part in order.' : 'Connecting is not ready yet on this server.'));
   }
 
+  // Where a new person begins: what each platform needs, in the order that avoids dead ends.
+  function startGuide() {
+    const connected = (platforms) => appState.accounts.filter((account) => platforms.includes(account.platform)).map((account) => account.name);
+    const platformRow = (title, href, platforms, text) => {
+      const names = connected(platforms);
+      return [
+        h('dt', {}, h('a', { href }, title)),
+        h('dd', {}, names.length > 0 ? [h('span', { class: 'pill pill-ok' }, 'Connected'), ` ${names.join(', ')}`] : text),
+      ];
+    };
+    return guidePage([
+      note('Airslot sends one video to your accounts at the time you choose. Connecting takes a while the first time, and only happens once. After that, a post takes about a minute.'),
+    ], [
+      {
+        title: 'Connect your accounts',
+        intro: 'Airslot can only post to accounts you connect. Do the ones you use, in any order. Each link opens the steps for that platform.',
+        body: [
+          h('dl', { class: 'keys' },
+            platformRow('Facebook & Instagram', '#/guide/meta', ['facebook', 'instagram'], isAdmin
+              ? 'You need a Facebook Page, and a professional Instagram account linked to it.'
+              : 'You need a Facebook Page, and a professional Instagram account linked to it. Ask your admin to add your Facebook account as a tester first.'),
+            platformRow('YouTube', '#/guide/youtube', ['youtube'], 'You need a Google account with a channel. Nothing is needed from an admin.'),
+            platformRow('TikTok', '#/guide/tiktok', ['tiktok'], isAdmin
+              ? 'Videos arrive in the TikTok inbox, and you post them from the TikTok app. Only accounts you added as target users can connect.'
+              : 'Videos arrive in the TikTok inbox, and you post them from the TikTok app. Ask your admin first, because most accounts can\'t connect yet.')),
+          limitNote(),
+        ],
+      },
+      {
+        title: 'Make your first post',
+        intro: null,
+        body: steps(
+          ['Click ', b('New post'), ', add your video, and write a caption.'],
+          'Choose a time, or Publish now, and which accounts it goes to.',
+          ['Watch how it goes on the ', h('a', { href: '#/schedule' }, 'Schedule page'), '. The ', h('a', { href: '#/guide/posting' }, 'Posting guide'), ' explains every status.'],
+        ),
+      },
+      {
+        title: 'If something goes wrong',
+        intro: null,
+        body: bullets(
+          ['A failed post shows the reason on the Schedule page. Look for those words in ', h('a', { href: '#/guide/problems' }, 'Problems'), '.'],
+          isAdmin ? 'Your other accounts keep working when one platform has a problem.' : 'Your other accounts keep working when one platform has a problem. If Problems says so, or you are stuck, ask your admin.',
+        ),
+      },
+    ]);
+  }
+
+  function postingGuide() {
+    const statuses = [
+      ['Queued', "Waiting for its turn, and it says when it will be sent. Instagram goes 15 minutes before the publish time, YouTube a day before, and TikTok at the publish time. Facebook goes right away. This is normal."],
+      ['Uploading, Processing', 'On its way to the platform.'],
+      ['Ready', 'The platform has it, and it goes live at the publish time.'],
+      ['Scheduled', 'The platform has it, and releases it by itself at the publish time.'],
+      ['In inbox', 'TikTok only. It is waiting in the Inbox tab of the TikTok app for you to post it.'],
+      ['Published', 'It went live.'],
+      ['Retrying', 'The platform had a temporary problem. Airslot tries again by itself, so there is nothing to do.'],
+      ['Failed', 'It stopped, and the reason is shown. Fix what it says, then click Retry.'],
+      ['Missed', 'The publish time passed more than 2 hours ago. Click Publish now if you still want it, or Cancel if not.'],
+      ['Canceled', 'You took this account out of the post.'],
+    ];
+    return guidePage([
+      note('Once your accounts are connected, this is all you do day to day.'),
+    ], [
+      {
+        title: 'Make a post',
+        intro: null,
+        body: [
+          steps(
+            ['Click ', b('New post'), '. Drop your video in, or click ', b('Browse files'), ', and wait for the upload to finish.'],
+            ['Write the ', b('Caption'), '. The first line also becomes the YouTube title, which you can change.'],
+            ['Under ', b('Publish time'), ', choose ', b('Schedule for later'), ' and pick the date and time, or choose ', b('Publish now'), '.'],
+            ['Under ', b('Cover'), ', leave it automatic, pick a frame, or upload an image. TikTok chooses its cover in the TikTok app.'],
+            ['Under ', b('Publish to'), ', turn off every account this video is not for. They all start switched on.'],
+            ['Click ', b('Schedule to'), ' your accounts at the bottom.'],
+          ),
+          see('your post on the ', h('a', { href: '#/schedule' }, 'Schedule page'), ', with a line for each account.'),
+          note(b('Which videos fit: '), 'MP4 or MOV, vertical (9:16), 3 to 90 seconds fits every platform. If a video doesn\'t fit one, that account switches off by itself and says why. The others still work.'),
+          note(b('A different caption for one account: '), 'open the custom caption line under that account in Publish to.'),
+        ],
+      },
+      {
+        title: 'Read the Schedule page',
+        intro: 'Each account in a post has its own status, so one can fail while the others go out. Anything that needs you also appears under Needs attention at the top.',
+        body: h('dl', { class: 'keys' }, statuses.flatMap(([name, text]) => [h('dt', {}, name), h('dd', {}, text)])),
+      },
+      {
+        title: 'Change a post',
+        intro: 'These buttons are there until a minute before the publish time, as long as no part of the post is live.',
+        body: [
+          h('dl', { class: 'keys' },
+            h('dt', {}, 'Edit'), h('dd', {}, 'Changes the caption, the YouTube title, and the time. The window says what happens on each platform before you save.'),
+            h('dt', {}, 'Add accounts'), h('dd', {}, 'Sends the same video, caption, cover, and time to more of your connected accounts.'),
+            h('dt', {}, 'Cancel'), h('dd', {}, 'Beside one account, this takes only that account out of the post.')),
+          note('The buttons are gone once a post is live or its time is close. To post the video again, make a new post.'),
+        ],
+      },
+      {
+        title: 'After it goes live',
+        intro: null,
+        body: bullets(
+          `Airslot removes finished posts and their videos ${appState.retentionDays} ${appState.retentionDays === 1 ? 'day' : 'days'} after their publish time, to save storage. The date is shown on each post.`,
+          'Posts that went live stay on the platforms. To change or delete one now, do it on that platform.',
+          ['Your ', h('a', { href: '#/profile' }, 'Profile page'), ' shows how much storage you use.'],
+        ),
+      },
+    ]);
+  }
+
+  // Everything an admin does for one new person, which otherwise sits across three setup guides.
+  function peopleGuide() {
+    return guidePage([
+      note('Do this for each new person. It assumes the setup guides are finished for the platforms they will use.'),
+    ], [
+      {
+        title: 'Send an invite',
+        intro: 'Each code creates one account, then stops working.',
+        body: [
+          steps(
+            ['Open the ', h('a', { href: '#/admin' }, 'Admin page'), ' and click ', b('Create invite code'), '.'],
+            ['Click ', b('Copy link'), ' beside the code, and send the link to the person.'],
+            ['Tell them to sign up, then open ', b('Guide'), ' and start at ', b('Start here'), '.'],
+          ),
+          see('their username under People on the Admin page once they have signed up.'),
+        ],
+      },
+      {
+        title: 'Add them as a tester on Meta',
+        intro: "Until Meta's App Review is passed, nobody can sign in without a role on the Meta app. This is the one step they can't do without you.",
+        body: [
+          steps(
+            'Ask them for the name of the Facebook account they will use.',
+            ['Open your app in Meta for Developers:', pageRow('https://developers.facebook.com/apps', 'Meta for Developers')],
+            ['Open ', b('App roles'), ', then ', b('Roles'), ', click ', b('Add People'), ', choose ', b('Testers'), ', and enter their Facebook account.'],
+            ['They accept on Facebook, under ', b('Settings & privacy'), ', ', b('Your activity'), ', ', b('Apps and Websites'), ', then ', b('Requests'), '. Part 4 of their guide shows this.'],
+          ),
+          note(b('Who can be a tester: '), 'Meta allows your employees, or people who agreed to test on your behalf. Most apps can have up to 50.'),
+        ],
+      },
+      {
+        title: 'Nothing to do for YouTube',
+        intro: null,
+        body: note('They connect by themselves, and their guide explains the "Google hasn\'t verified this app" warning. An unverified project can have up to 100 people in its lifetime.'),
+      },
+      {
+        title: 'TikTok only works for accounts you run',
+        intro: 'Until TikTok approves the app, only target users can connect, and adding one means logging in to that account.',
+        body: [
+          bullets(
+            ['If you run the account, add it as a target user. See Part 7 of the ', h('a', { href: '#/guide/setup-tiktok' }, 'Setup: TikTok guide'), '.'],
+            ['If someone else runs it, don\'t ask for their password. They need the app approved, as Part 10 of that guide explains, or they can post to TikTok from TikTok itself.'],
+          ),
+        ],
+      },
+      {
+        title: 'Check their limits',
+        intro: 'Each person starts with the default limits, shown on the Admin page.',
+        body: [
+          bullets(
+            [b('Account limit: '), 'each Facebook Page, Instagram account, YouTube channel, and TikTok account counts as one. With a limit of 3, Facebook, Instagram, and YouTube fill it, and a fourth is left out. Click ', b('Account limit'), ' beside their name to raise it.'],
+            [b('Storage limit: '), 'click ', b('Storage limit'), ' beside their name if they post long videos.'],
+          ),
+        ],
+      },
+    ]);
+  }
+
   function metaGuide() {
     return guidePage([
       statusLine(['facebook', 'instagram'], appState.connect.meta),
@@ -129,7 +299,8 @@ export function viewGuide(view, sub, { h, appState, toast }) {
         bullets(
           'The Facebook login you will keep using. Use this same account in every part.',
           'Your Instagram login, and the Instagram app on your phone.',
-        )),
+        ),
+        limitNote()),
     ], [
       {
         title: 'Check your Facebook Page',
@@ -271,7 +442,8 @@ export function viewGuide(view, sub, { h, appState, toast }) {
       beforeYouStart(
         h('p', { class: 'part-intro' }, 'Airslot posts to one YouTube channel for each sign-in. A vertical or square video up to 3 minutes becomes a Short on its own.'),
         sub3('Have this ready'),
-        bullets('The Google account that owns your channel. If you have several Google accounts, use the same one in every part.')),
+        bullets('The Google account that owns your channel. If you have several Google accounts, use the same one in every part.'),
+        limitNote()),
     ], [
       {
         title: 'Check your YouTube channel',
@@ -338,13 +510,17 @@ export function viewGuide(view, sub, { h, appState, toast }) {
     return guidePage([
       statusLine(['tiktok'], appState.connect.tiktok),
       note("TikTok works differently from the others. It doesn't let apps like Airslot post for you, so Airslot sends the video to your TikTok inbox at the publish time, and you post it from the TikTok app. Menu names on TikTok change from time to time, so yours may differ slightly."),
+      isAdmin
+        ? note(b('Only accounts added as target users can connect. '), 'That lasts until TikTok approves the app, which it may refuse. See Part 7 of the ', h('a', { href: '#/guide/setup-tiktok' }, 'Setup: TikTok guide'), '.')
+        : note(b('Ask your admin before you start. '), "Until TikTok approves Airslot, only accounts added on Airslot's TikTok app can connect, and adding one means logging in to it on the admin's page. So it usually only works for accounts your admin runs. Don't share your TikTok password. If yours can't be added, post to TikTok from TikTok itself, and use Airslot for the other platforms."),
       profileNote(),
       beforeYouStart(
         sub3('Have this ready'),
         bullets(
           'The TikTok account you want to post to, logged in on the TikTok app on your phone.',
           'The same account logged in on tiktok.com in this browser profile, or in the profile you will paste a link into.',
-        )),
+        ),
+        limitNote()),
     ], [
       {
         title: 'Connect',
@@ -359,7 +535,7 @@ export function viewGuide(view, sub, { h, appState, toast }) {
           ),
           see('the message "Connected TikTok account" with your name, and the account on the ', h('a', { href: '#/accounts' }, 'Accounts page'), '.'),
           ifSee('"permission to send videos"', 'a permission was left off. Connect again and allow all of them.'),
-          ifSee('an error from TikTok before you can log in', isAdmin ? 'while the TikTok app only has a sandbox, only accounts added as target users can connect. See Part 7 of the Setup: TikTok guide.' : 'tell your admin. Your account may need to be added on the TikTok app first.'),
+          ifSee('an error from TikTok before you can log in', isAdmin ? 'this account is probably not a target user yet. See Part 7 of the Setup: TikTok guide.' : "this account probably isn't added on Airslot's TikTok app. Tell your admin which account you tried."),
         ],
       },
       {
@@ -515,6 +691,7 @@ export function viewGuide(view, sub, { h, appState, toast }) {
             "Log in on TikTok's page with the account you will post to, and allow it.",
           ),
           see('the TikTok username in the Target Users list. Add up to 10 accounts the same way.'),
+          dont("ask anyone for their TikTok password to add them. This list is for accounts you run. Other people's accounts need Part 10."),
         ],
       },
       {
@@ -629,7 +806,7 @@ export function viewGuide(view, sub, { h, appState, toast }) {
       },
       {
         title: 'Let other people connect',
-        intro: 'While the app is in Development, Meta only lets people with a role on the app sign in.',
+        intro: "Until the app passes Meta's App Review, only people with a role on it can sign in, whether it is in Development or Live.",
         body: [
           steps(
             ['Open ', b('App roles'), ', then ', b('Roles'), ', in the left menu of the Meta app.'],
@@ -637,8 +814,8 @@ export function viewGuide(view, sub, { h, appState, toast }) {
             ['They accept it on Facebook, under ', b('Settings & privacy'), ', ', b('Your activity'), ', ', b('Apps and Websites'), ', then ', b('Requests'), '. They do not need a developer account.'],
           ),
           note(b('Who can be a tester: '), 'Meta allows your employees, or people who agreed to test on your behalf. Most apps can have up to 50 testers.'),
-        note(b('Posts stay private to people with a role while the app is in Development. '), 'Meta says test posts can only be seen by role users, so check a post from a logged-out browser. If other people cannot see it, the app has to switch to Live.'),
-        note(b('To let anyone connect without a role, '), 'Meta requires App Review for the five permissions above and Business Verification, and then the app can switch to Live.'),
+        note(b('Switch the app to Live, or nobody else sees your posts. '), 'In Development, posts can only be seen by people with a role, so they look fine to you and are missing for everyone else. Look for App Mode or Application status on the app\'s dashboard. It needed no review, and posts made before the switch appeared too.'),
+        note(b('To let anyone connect without a role, '), 'Meta requires App Review for the five permissions above and Business Verification.'),
         ],
       },
     ]);
@@ -771,6 +948,9 @@ export function viewGuide(view, sub, { h, appState, toast }) {
         isAdmin && fix('redirect_uri_mismatch', 'The address in the OAuth client is different.', 'Copy the address from Part 5 of the Setup: Google guide again. It has to match exactly.'),
         isAdmin && fix('People have to reconnect every week', 'The app is still on Testing.', 'Open Audience in Google Auth Platform and click Publish app.')),
       h('section', { class: 'card part' },
+        h('h2', { class: 'card-title' }, 'Connecting TikTok'),
+        fix('TikTok shows an error while you connect', 'Until TikTok approves Airslot, only accounts added on its TikTok app can connect.', isAdmin ? 'Add the account as a target user if you run it. See Part 7 of the Setup: TikTok guide.' : 'Tell your admin which account you tried. If it can\'t be added, post to TikTok from TikTok itself.')),
+      h('section', { class: 'card part' },
         h('h2', { class: 'card-title' }, 'Uploading and scheduling'),
         fix("This file can't be read as a video", 'The file is damaged, or is not really a video.', 'Export it again as MP4.'),
         fix("didn't accept the cover, so it picked its own", 'The platform refused the cover, and the rest of the post went out as planned.', isAdmin
@@ -804,6 +984,9 @@ export function viewGuide(view, sub, { h, appState, toast }) {
   }
 
   const content = {
+    start: startGuide,
+    posting: postingGuide,
+    people: peopleGuide,
     meta: metaGuide,
     youtube: youtubeGuide,
     tiktok: tiktokGuide,
@@ -816,7 +999,7 @@ export function viewGuide(view, sub, { h, appState, toast }) {
   view.replaceChildren(
     h('div', { class: 'page-head' },
       h('h1', { class: 'page-title' }, 'Guide'),
-      h('p', { class: 'page-sub' }, 'How to connect your accounts, screen by screen.')),
+      h('p', { class: 'page-sub' }, 'How to connect your accounts and post, step by step.')),
     h('div', { class: 'guide' },
       h('nav', { class: 'subtabs', 'aria-label': 'Guide sections' },
         Object.entries(sections).map(([key, label]) => h('a', {

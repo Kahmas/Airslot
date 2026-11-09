@@ -57,12 +57,14 @@ What the app does for you:
 - One login can hold accounts from several Facebook logins and Google accounts. **Use another browser profile** on the Accounts page makes a link to paste into the browser profile where the other account is logged in, so nobody has to log out. It needs no Airslot login there, works once, lasts 15 minutes, and names the Airslot login that receives the account before anything happens. Whoever follows it attaches their account to the person who made it, so it should not be shared. The Guide shows the steps. Past the account limit, a sign-in connects what fits and names what it left out. Connecting an existing account again only refreshes it, so it still works at the limit, and a lower limit leaves connected accounts in place.
 - When someone's storage is full, new uploads are refused with a message, and posts already scheduled still go out. A limit lower than what someone already uses keeps their videos and only stops new uploads. The limits can add up to more than the disk holds, so watch the free space shown on the Admin page.
 
+The Guide has **Start here** and **Posting** for everyone, and **Add a person** for admins, which lists what to do for each new person.
+
 What the platforms require before other people can connect:
 
 - **Meta:** while the app is in Development, only people with a role on it can sign in, and Meta says test posts can only be seen by role users, so check a post from a logged-out browser. Add people as testers. Meta allows your employees or people who agreed to test on your behalf, and most apps can have up to 50. Letting anyone connect needs App Review for the five permissions and Business Verification.
 - **Google:** an unverified app can have up to 100 users in its lifetime, and everyone sees a warning. Verification removes both.
 - **YouTube:** uploads count against the whole Google project, so everyone on the server shares one allowance. The app stops new YouTube posts once 100 have been created in 24 hours.
-- **TikTok:** a sandbox works for up to 10 of your own accounts, added as target users. Anyone else can only connect after TikTok reviews the app, and TikTok decides whether it accepts a tool like this.
+- **TikTok:** a sandbox works for up to 10 of your own accounts, added as target users. Adding one means logging in to it, so this is for accounts you run. Anyone else can only connect after TikTok reviews the app, and TikTok decides whether it accepts a tool like this.
 
 ### Facebook and Instagram
 
