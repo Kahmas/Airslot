@@ -175,3 +175,25 @@ test('a TikTok media link opens for nothing else', () => withHarness(async (h) =
     assert.equal((await fetch(`${h.config.baseUrl}/media/${file}`)).status, 404, file);
   }
 }));
+
+test('TikTok posts scheduled for later do not use up the inbox limit', () => withHarness(async (h) => {
+  addTikTok(h, { expiresAt: h.clock.at + 100 * HOUR });
+  for (let i = 0; i < 6; i += 1) await h.schedule({ platform: 'tiktok', at: h.clock.at + (6 + i) * HOUR });
+  const now = await h.schedule({ platform: 'tiktok', at: h.clock.at + 2 * MINUTE });
+  assert.ok(now);
+}));
+
+test('five drafts still waiting in the inbox stop a sixth, until one is posted', () => withHarness(async (h) => {
+  addTikTok(h, { expiresAt: h.clock.at + 100 * HOUR });
+  const ids = [];
+  for (let i = 0; i < 5; i += 1) ids.push(await h.schedule({ platform: 'tiktok', at: h.clock.at + 2 * MINUTE }));
+  await h.advance(4 * MINUTE, POLL);
+  assert.ok(ids.every((id) => h.target(id).status === 'handed_off'));
+
+  await assert.rejects(h.schedule({ platform: 'tiktok', at: h.clock.at + 2 * MINUTE }), /5 drafts waiting/);
+
+  h.mock.state.tiktok.shares.get(h.target(ids[0]).stage.publishId).status = 'PUBLISH_COMPLETE';
+  await h.advance(10 * MINUTE);
+  assert.equal(h.target(ids[0]).status, 'published');
+  assert.ok(await h.schedule({ platform: 'tiktok', at: h.clock.at + 2 * MINUTE }));
+}));

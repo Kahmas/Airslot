@@ -561,6 +561,16 @@ export function createStore(dbPath, vault, now = Date.now) {
       `).get(accountId, at, windowMs, excludePostId).n;
     },
 
+    // TikTok limits drafts waiting in one inbox. Those sent in the 24 hours before `at` and not posted yet are waiting.
+    // Ones not sent yet don't count, and TikTok itself says so at send time if the inbox is still full then.
+    countTikTokWaiting(accountId, at) {
+      return db.prepare(`
+        SELECT COUNT(*) AS n FROM targets
+        WHERE account_id = ? AND platform = 'tiktok' AND status IN ('processing', 'handed_off')
+          AND json_extract(stage, '$.sentAt') > ?
+      `).get(accountId, at - 24 * 60 * 60_000).n;
+    },
+
     // YouTube's upload allowance belongs to the whole Google project, so everyone here shares it.
     countYouTubeUploadsSince(since) {
       return db.prepare(`

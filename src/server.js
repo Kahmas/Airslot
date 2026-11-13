@@ -205,6 +205,16 @@ export function createApp({ config, store, scheduler, platforms, now = Date.now 
     res.sendFile(video.file_name, { root: videosDir, cacheControl: false });
   });
 
+  // How many of a platform's daily allowance are taken around a time. TikTok counts what waits in the inbox.
+  function usedAround(accountId, platform, at, excludePostId) {
+    if (platform === 'tiktok') return store.countTikTokWaiting(accountId, at);
+    return store.countNear(accountId, at, DAY_MS, excludePostId);
+  }
+
+  const limitMessage = (name, platform) => (platform === 'tiktok'
+    ? `${name} already has 5 drafts waiting in its TikTok inbox from the last 24 hours. Post them in the TikTok app first.`
+    : `${name} has reached the limit of ${DAILY_LIMITS[platform]} posts per 24 hours around that time.`);
+
   // Checks one destination the way its platform would, so a post fails here rather than at its time.
   function prepareTarget(user, checks, target, { caption, publishAt, excludePostId = null }) {
     const account = store.getAccountFor(user.id, String(target?.accountId));
@@ -219,8 +229,8 @@ export function createApp({ config, store, scheduler, platforms, now = Date.now 
     const problem = checkText(account.platform, text);
     if (problem) throw new HttpError(422, `${account.name}: ${problem}`);
     const limit = DAILY_LIMITS[account.platform];
-    if (store.countNear(account.id, publishAt, DAY_MS, excludePostId) >= limit) {
-      throw new HttpError(422, `${account.name} has reached the limit of ${limit} posts per 24 hours around that time.`);
+    if (usedAround(account.id, account.platform, publishAt, excludePostId) >= limit) {
+      throw new HttpError(422, limitMessage(account.name, account.platform));
     }
     return { accountId: account.id, platform: account.platform, ...text, madeForKids: Boolean(target.madeForKids) };
   }
@@ -341,8 +351,9 @@ export function createApp({ config, store, scheduler, platforms, now = Date.now 
       const problem = checkText(target.platform, next);
       if (problem) throw new HttpError(422, `${target.account_name}: ${problem}`);
       const limit = DAILY_LIMITS[target.platform];
-      if (moved && ACTIVE_STATUSES.includes(target.status) && store.countNear(target.account_id, publishAt, DAY_MS, post.id) >= limit) {
-        throw new HttpError(422, `${target.account_name} has reached the limit of ${limit} posts per 24 hours around that time.`);
+      // A TikTok draft already sent stays where it is, so only one still waiting can run into the limit.
+      if (moved && ACTIVE_STATUSES.includes(target.status) && (target.platform !== 'tiktok' || target.status === 'waiting') && usedAround(target.account_id, target.platform, publishAt, post.id) >= limit) {
+        throw new HttpError(422, limitMessage(target.account_name, target.platform));
       }
     }
     const live = changes.filter(({ target }) => ACTIVE_STATUSES.includes(target.status));

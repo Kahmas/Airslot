@@ -27,6 +27,7 @@ export function createScheduler({ store, platforms, config, now = Date.now, log 
 
   const ctx = {
     now,
+    log,
     videoPath: (target) => path.join(videosDir, target.file_name),
     coverPath: (target) => path.join(videosDir, coverFile(target.video_id)),
     coverUrl: (target) => `${config.baseUrl}/covers/${target.cover_token}.jpg`,

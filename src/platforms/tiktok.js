@@ -115,16 +115,22 @@ export function createTikTok(config) {
           const data = await tiktokCall(tiktok, '/v2/post/publish/inbox/video/init/', token, {
             body: { source_info: { source: 'PULL_FROM_URL', video_url: ctx.mediaUrl(stage.mediaToken) } },
           });
+          // TikTok support asks for this ID when a draft goes missing.
+          ctx.log?.log(`[tiktok] ${target.id}: sent to the inbox of ${account.name} as ${data.publish_id}`);
           return { status: 'processing', stage: { ...stage, publishId: data.publish_id, sentAt: now }, next_run_at: now + FETCH_POLL_MS };
         }
         case 'processing':
         case 'handed_off': {
           const token = await accessToken(account, ctx);
           const { status, fail_reason: reason } = await fetchStatus(stage.publishId, token);
-          if (status === 'PUBLISH_COMPLETE') return { status: 'published', next_run_at: null };
+          if (status === 'PUBLISH_COMPLETE') {
+            ctx.log?.log(`[tiktok] ${target.id}: posted from the inbox (${stage.publishId})`);
+            return { status: 'published', next_run_at: null };
+          }
           if (status === 'FAILED') return afterFailure(reason, stage, now);
           if (status === 'SEND_TO_USER_INBOX') {
             const inboxAt = stage.inboxAt ?? now;
+            if (!stage.inboxAt) ctx.log?.log(`[tiktok] ${target.id}: TikTok reports it is in the inbox (${stage.publishId})`);
             if (now - inboxAt > INBOX_WAIT_MS) {
               throw restartError("The draft wasn't posted from your TikTok inbox within 3 days. Retry sends it again.");
             }
