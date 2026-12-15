@@ -58,7 +58,9 @@ function versionedAssets(dir) {
   const prefix = `/v/${hash.digest('hex').slice(0, 12)}`;
   const page = readFileSync(path.join(dir, 'index.html'), 'utf8')
     .replace('href="/styles.css"', `href="${prefix}/styles.css"`)
-    .replace('src="/app.js"', `src="${prefix}/app.js"`);
+    .replace('src="/app.js"', `src="${prefix}/app.js"`)
+    .replaceAll('href="/icon.png"', `href="${prefix}/icon.png"`)
+    .replace('src="/icon.png"', `src="${prefix}/icon.png"`);
   return { dir, prefix, page };
 }
 

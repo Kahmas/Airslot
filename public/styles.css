@@ -154,6 +154,9 @@ button:disabled, input:disabled { cursor: not-allowed; }
 }
 
 .wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin-right: 12px;
   font-weight: 800;
   font-size: 1.0625rem;
@@ -161,6 +164,8 @@ button:disabled, input:disabled { cursor: not-allowed; }
   white-space: nowrap;
   text-decoration: none;
 }
+
+.wordmark img { display: block; flex: none; border-radius: 6px; }
 
 .tabs { display: flex; gap: 4px; }
 

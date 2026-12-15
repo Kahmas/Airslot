@@ -1097,7 +1097,7 @@ function renderSchedule() {
     content = statePanel('Loading the schedule...', 'Fetching your posts from the app.');
   } else if (schedule.posts.length === 0) {
     const noAccounts = appState.accounts.length === 0;
-    content = statePanel(
+    const empty = statePanel(
       'No videos scheduled yet',
       noAccounts
         ? 'Connect an account first, then schedule your first video.'
@@ -1106,6 +1106,7 @@ function renderSchedule() {
         ? h('a', { class: 'btn btn-secondary', href: '#/accounts' }, 'Connect an account')
         : h('a', { class: 'btn btn-secondary', href: '#/new' }, 'Schedule a video'),
     );
+    content = h('div', { class: 'schedule' }, h('div', {}, empty), h('aside', { class: 'schedule-side' }, renderMonth([])));
   } else {
     sub = scheduleSummary(schedule.posts, nowMs);
     content = h('div', { class: 'schedule' },

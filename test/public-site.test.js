@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { after, before, test } from 'node:test';
 import { startHarness } from './helpers.js';
@@ -38,6 +39,30 @@ test('the page policy lets Cloudflare restore the contact address, and nothing f
   assert.match(policy, /script-src 'self'/);
   assert.ok(!/https?:|\*|unsafe-eval/.test(policy));
   assert.ok(!(await request('/privacy')).body.includes('<script'), 'the pages ship no script of their own');
+});
+
+test('every page shows the app icon at the top and in the browser tab, the same file the app uses', async () => {
+  const icon = readFileSync(new URL('../public/icon.png', import.meta.url));
+  for (const route of ['/', '/privacy', '/terms']) {
+    const { body } = await request(route);
+    assert.match(body, /<link rel="icon" type="image\/png" href="\/icon.png">/, route);
+    assert.match(body, /<header><a class="name" href="\/"><img src="\/icon.png"/, route);
+  }
+  for (const route of ['/icon.png', '/favicon.ico']) {
+    const res = await new Promise((resolve, reject) => {
+      http.get({ port: h.config.port, path: route, headers: { Host: HOST } }, (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => resolve({ status: response.statusCode, type: response.headers['content-type'], body: Buffer.concat(chunks) }));
+      }).on('error', reject);
+    });
+    assert.equal(res.status, 200, route);
+    assert.match(res.type, /image\/png/);
+    assert.ok(res.body.equals(icon), `${route} is the app icon`);
+  }
+  assert.match((await request('/privacy')).headers['content-security-policy'], /img-src 'self'/);
+  const app = await request('/', { host: `localhost:${h.config.port}` });
+  assert.match(app.body, /<link rel="icon" type="image\/png" href="\/v\/[0-9a-f]{12}\/icon.png">/, 'the app tab shows it too');
 });
 
 test('the privacy policy has what Google asks for', async () => {
