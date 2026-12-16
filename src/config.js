@@ -71,6 +71,8 @@ export function loadConfig(env = process.env) {
     tiktok: {
       clientKey: env.TIKTOK_CLIENT_KEY || null,
       clientSecret: env.TIKTOK_CLIENT_SECRET || null,
+      // Set once TikTok approves the Production side, so the app stops saying only target users can connect.
+      approved: /^(yes|true|1)$/i.test(env.TIKTOK_APPROVED ?? ''),
       authUrl: 'https://www.tiktok.com/v2/auth/authorize/',
       apiUrl: 'https://open.tiktokapis.com',
     },

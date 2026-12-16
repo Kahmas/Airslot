@@ -156,6 +156,7 @@ export function createApp({ config, store, scheduler, platforms, now = Date.now 
         google: Boolean(config.google.clientId && config.google.clientSecret),
         tiktok: Boolean(config.tiktok.clientKey && config.tiktok.clientSecret),
       },
+      tiktokApproved: config.tiktok.approved,
       storage: {
         usedBytes: store.usedBytes(req.user.id),
         limitBytes: storageLimitFor(config, req.user),

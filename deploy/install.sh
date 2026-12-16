@@ -200,6 +200,7 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 TIKTOK_CLIENT_KEY=
 TIKTOK_CLIENT_SECRET=
+TIKTOK_APPROVED=
 EOF
     )
     good "Settings created with a random setup code"
@@ -209,7 +210,7 @@ EOF
   fi
   # Settings added in later versions appear empty, so the guide's "type after the equals sign" works.
   local key
-  for key in TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET; do
+  for key in TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET TIKTOK_APPROVED; do
     grep -q "^$key=" "$ENV_FILE" || printf '%s=\n' "$key" >>"$ENV_FILE"
   done
   if [ -n "$SITE_HOST" ]; then set_setting SITE_HOST "$SITE_HOST"; fi

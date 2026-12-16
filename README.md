@@ -112,6 +112,7 @@ Steps in [TikTok for Developers](https://developers.tiktok.com) (the in-app Guid
 4. In the sandbox, fill in the app details for **Web**, add **Login Kit** with the redirect URI `http://localhost:3000/auth/tiktok/callback`, and add **Content Posting API** without Direct Post. The scopes `user.info.basic` and `video.upload` come with them.
 5. Add your TikTok accounts as target users, and copy the sandbox Client key and Client secret to `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`.
 6. In this app, open **Accounts** and click **Connect TikTok**. A video arrives as a notification in the Inbox tab of the TikTok app, not under Drafts or in TikTok Studio.
+7. For other people's accounts, submit the Production side for review with a screen recording of steps 6 and a posted draft. TikTok checks that the app icon is the one on your website: Airslot's pages use `public/icon.png` as the tab icon and next to the name, so submit that file. Once it is live, put the Production key and secret in place of the sandbox ones, set `TIKTOK_APPROVED=yes`, restart, and connect each TikTok account again.
 
 TikTok replaces the refresh token every time the app renews access, so the app saves each new one and never renews one account twice at the same moment.
 

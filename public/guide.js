@@ -139,7 +139,9 @@ export function viewGuide(view, sub, { h, appState, toast }) {
               ? 'You need a Facebook Page, and a professional Instagram account linked to it.'
               : 'You need a Facebook Page, and a professional Instagram account linked to it. Ask your admin to add your Facebook account as a tester first.'),
             platformRow('YouTube', '#/guide/youtube', ['youtube'], 'You need a Google account with a channel. Nothing is needed from an admin.'),
-            platformRow('TikTok', '#/guide/tiktok', ['tiktok'], isAdmin
+            platformRow('TikTok', '#/guide/tiktok', ['tiktok'], appState.tiktokApproved
+              ? 'Videos arrive in the TikTok inbox, and you post them from the TikTok app. Nothing is needed from an admin.'
+              : isAdmin
               ? 'Videos arrive in the TikTok inbox, and you post them from the TikTok app. Only accounts you added as target users can connect.'
               : 'Videos arrive in the TikTok inbox, and you post them from the TikTok app. Ask your admin first, because most accounts can\'t connect yet.')),
           limitNote(),
@@ -261,7 +263,11 @@ export function viewGuide(view, sub, { h, appState, toast }) {
         intro: null,
         body: note('They connect by themselves, and their guide explains the "Google hasn\'t verified this app" warning. An unverified project can have up to 100 people in its lifetime.'),
       },
-      {
+      appState.tiktokApproved ? {
+        title: 'Nothing to do for TikTok',
+        intro: null,
+        body: note('TikTok approved the app, so people connect their own accounts. Videos still arrive in their TikTok inbox as drafts.'),
+      } : {
         title: 'TikTok only works for accounts you run',
         intro: 'Until TikTok approves the app, only target users can connect, and adding one means logging in to that account.',
         body: [
@@ -510,7 +516,7 @@ export function viewGuide(view, sub, { h, appState, toast }) {
     return guidePage([
       statusLine(['tiktok'], appState.connect.tiktok),
       note("TikTok works differently from the others. It doesn't let apps like Airslot post for you, so Airslot sends the video to your TikTok inbox at the publish time, and you post it from the TikTok app. Menu names on TikTok change from time to time, so yours may differ slightly."),
-      isAdmin
+      appState.tiktokApproved ? null : isAdmin
         ? note(b('Only accounts added as target users can connect. '), 'That lasts until TikTok approves the app, which it may refuse. See Part 7 of the ', h('a', { href: '#/guide/setup-tiktok' }, 'Setup: TikTok guide'), '.')
         : note(b('Ask your admin before you start. '), "Until TikTok approves Airslot, only accounts added on Airslot's TikTok app can connect, and adding one means logging in to it on the admin's page. So it usually only works for accounts your admin runs. Don't share your TikTok password. If yours can't be added, post to TikTok from TikTok itself, and use Airslot for the other platforms."),
       profileNote(),
@@ -535,7 +541,7 @@ export function viewGuide(view, sub, { h, appState, toast }) {
           ),
           see('the message "Connected TikTok account" with your name, and the account on the ', h('a', { href: '#/accounts' }, 'Accounts page'), '.'),
           ifSee('"permission to send videos"', 'a permission was left off. Connect again and allow all of them.'),
-          ifSee('an error from TikTok before you can log in', isAdmin ? 'this account is probably not a target user yet. See Part 7 of the Setup: TikTok guide.' : "this account probably isn't added on Airslot's TikTok app. Tell your admin which account you tried."),
+          ifSee('an error from TikTok before you can log in', appState.tiktokApproved ? 'close the TikTok window and connect again. If it keeps happening, tell your admin.' : isAdmin ? 'this account is probably not a target user yet. See Part 7 of the Setup: TikTok guide.' : "this account probably isn't added on Airslot's TikTok app. Tell your admin which account you tried."),
         ],
       },
       {
@@ -585,7 +591,9 @@ export function viewGuide(view, sub, { h, appState, toast }) {
         sub3('Have these ready'),
         bullets(
           'The TikTok account you will post to. Use it to log in to TikTok for Developers too.',
-          'An app icon, 1024 by 1024 pixels, as JPG or PNG.',
+          site
+            ? ['The Airslot icon. Save it from ', h('a', { href: `https://${site}/icon.png`, target: '_blank', rel: 'noopener' }, `https://${site}/icon.png`), '. TikTok checks that the app icon matches the one on your website.']
+            : 'The Airslot icon, which the public pages show once they are switched on. TikTok checks that the app icon matches the one on your website.',
           'Access to the DNS of your domain on Cloudflare, to prove you own it.',
           'Access to the server, to save the keys.',
         )),
@@ -648,7 +656,7 @@ export function viewGuide(view, sub, { h, appState, toast }) {
         intro: 'All of this is on the sandbox page, under Basic information.',
         body: [
           h('dl', { class: 'keys' },
-            h('dt', {}, 'App icon'), h('dd', {}, 'Your 1024 by 1024 image. People see it when they connect.'),
+            h('dt', {}, 'App icon'), h('dd', {}, 'The Airslot icon. Another picture fails the review, because TikTok compares it with the icon on your website.'),
             h('dt', {}, 'App name'), h('dd', {}, 'Airslot, already filled in.'),
             h('dt', {}, 'Category'), h('dd', {}, 'Productivity, or the closest one in the list. It changes nothing in how the app works.'),
             h('dt', {}, 'Description'), h('dd', {}, copyRow('Schedule a vertical video once and send it to your TikTok inbox as a draft to post from the TikTok app.', 'the description')),
@@ -728,6 +736,13 @@ export function viewGuide(view, sub, { h, appState, toast }) {
             ['Upload the video (MP4 or MOV, up to 50 MB), then click ', b('Submit for review'), '.'],
           ),
           note(b('TikTok decides. '), "Its guidelines don't accept tools for posting only to your own or your team's accounts, so it may refuse. Your own accounts keep working through the sandbox either way."),
+          sub3('Once it is Live'),
+          steps(
+            ['Copy the Client key and Client secret from ', b('Production'), '. They differ from the sandbox ones.'],
+            ['Put them on the server in place of the sandbox keys, the same way as Part 8. On the same screen, add ', h('code', {}, 'yes'), ' after ', h('code', {}, 'TIKTOK_APPROVED='), ' so Airslot stops telling people only target users can connect. Then restart Airslot.'],
+            ['In Airslot, open ', b('Accounts'), ' and connect each TikTok account again. Accounts connected through the sandbox stop working once the keys change.'],
+          ),
+          ifSee('the same TikTok account twice, the old one asking to reconnect', 'TikTok gave the account a new ID for Production. On each scheduled post, use Add accounts to add the new one and cancel the old one, then remove the old account.'),
         ],
       },
     ]);
@@ -949,7 +964,9 @@ export function viewGuide(view, sub, { h, appState, toast }) {
         isAdmin && fix('People have to reconnect every week', 'The app is still on Testing.', 'Open Audience in Google Auth Platform and click Publish app.')),
       h('section', { class: 'card part' },
         h('h2', { class: 'card-title' }, 'Connecting TikTok'),
-        fix('TikTok shows an error while you connect', 'Until TikTok approves Airslot, only accounts added on its TikTok app can connect.', isAdmin ? 'Add the account as a target user if you run it. See Part 7 of the Setup: TikTok guide.' : 'Tell your admin which account you tried. If it can\'t be added, post to TikTok from TikTok itself.')),
+        appState.tiktokApproved
+          ? fix('TikTok shows an error while you connect', 'The TikTok sign-in was interrupted or a permission was left off.', 'Connect again and allow every permission it lists. If it keeps happening, tell your admin.')
+          : fix('TikTok shows an error while you connect', 'Until TikTok approves Airslot, only accounts added on its TikTok app can connect.', isAdmin ? 'Add the account as a target user if you run it. See Part 7 of the Setup: TikTok guide.' : 'Tell your admin which account you tried. If it can\'t be added, post to TikTok from TikTok itself.')),
       h('section', { class: 'card part' },
         h('h2', { class: 'card-title' }, 'Uploading and scheduling'),
         fix("This file can't be read as a video", 'The file is damaged, or is not really a video.', 'Export it again as MP4.'),

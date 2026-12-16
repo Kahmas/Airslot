@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { statSync } from 'node:fs';
 import { test } from 'node:test';
+import { loadConfig } from '../src/config.js';
 import { HOUR, MINUTE, sampleVideo, startHarness } from './helpers.js';
 
 const DAY = 24 * HOUR;
@@ -197,3 +198,18 @@ test('five drafts still waiting in the inbox stop a sixth, until one is posted',
   assert.equal(h.target(ids[0]).status, 'published');
   assert.ok(await h.schedule({ platform: 'tiktok', at: h.clock.at + 2 * MINUTE }));
 }));
+
+test('the app tells people TikTok is open to everyone only once the admin says it was approved', async () => {
+  assert.equal(loadConfig({}).tiktok.approved, false);
+  assert.equal(loadConfig({ TIKTOK_APPROVED: 'yes' }).tiktok.approved, true);
+  assert.equal(loadConfig({ TIKTOK_APPROVED: 'no' }).tiktok.approved, false);
+  await withHarness(async (h) => {
+    assert.equal((await h.api('/api/state')).data.tiktokApproved, false);
+  });
+  const h = await startHarness({ configure: (config) => { config.tiktok.approved = true; } });
+  try {
+    assert.equal((await h.api('/api/state')).data.tiktokApproved, true);
+  } finally {
+    await h.close();
+  }
+});

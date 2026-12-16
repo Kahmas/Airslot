@@ -207,7 +207,7 @@ run "$Q" --base-url https://a.example.com
 sed -i '/^SITE_/d' "$Q/etc/airslot/airslot.env"
 run "$Q" --site-host added.example.com --contact-email a@example.com
 check "settings are added to an older install" 'grep -q "^SITE_HOST=added.example.com$" "$Q/etc/airslot/airslot.env"'
-check "an older install gains the TikTok lines" 'grep -q "^TIKTOK_CLIENT_KEY=$" "$Q/etc/airslot/airslot.env"'
+check "an older install gains the TikTok lines" 'grep -q "^TIKTOK_CLIENT_KEY=$" "$Q/etc/airslot/airslot.env" && grep -q "^TIKTOK_APPROVED=$" "$Q/etc/airslot/airslot.env"'
 run "$P" --site-host "bad host|x"
 check "a bad hostname is refused" '[ "$(rc)" = 1 ] && out_has "plain hostname"'
 run "$P" --contact-email "a@b.co|x"

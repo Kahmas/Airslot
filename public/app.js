@@ -1293,7 +1293,9 @@ function viewAccounts() {
       }),
       renderAccountGroup({
         title: 'TikTok',
-        note: appState.user.isAdmin
+        note: appState.tiktokApproved
+          ? 'No TikTok account connected yet. TikTok gets drafts in its inbox, which you post from the TikTok app.'
+          : appState.user.isAdmin
           ? 'No TikTok account connected yet. TikTok gets drafts in its inbox, which you post from the TikTok app. Only accounts added as target users can connect.'
           : "No TikTok account connected yet. TikTok gets drafts in its inbox, which you post from the TikTok app. Ask your admin first, because most accounts can't connect yet.",
         platforms: ['tiktok'],
