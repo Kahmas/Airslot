@@ -176,7 +176,8 @@ export function viewGuide(view, sub, { h, appState, toast }) {
       ['In inbox', 'TikTok only. It is waiting in the Inbox tab of the TikTok app for you to post it.'],
       ['Published', 'It went live.'],
       ['Retrying', 'The platform had a temporary problem. Airslot tries again by itself, so there is nothing to do.'],
-      ['Failed', 'It stopped, and the reason is shown. Fix what it says, then click Retry.'],
+      ['Failed', 'It stopped, and the reason is shown. Fix what it says and click Retry, or click Cancel to take it off the list.'],
+      ['Not confirmed', "Facebook or YouTube has the post, but Airslot lost the access it needs to check on it. It can still go live, so don't post it again. Reconnect the account, then click Check again."],
       ['Missed', 'The publish time passed more than 2 hours ago. Click Publish now if you still want it, or Cancel if not.'],
       ['Canceled', 'You took this account out of the post.'],
     ];
@@ -212,8 +213,22 @@ export function viewGuide(view, sub, { h, appState, toast }) {
           h('dl', { class: 'keys' },
             h('dt', {}, 'Edit'), h('dd', {}, 'Changes the caption, the YouTube title, and the time. The window says what happens on each platform before you save.'),
             h('dt', {}, 'Add accounts'), h('dd', {}, 'Sends the same video, caption, cover, and time to more of your connected accounts.'),
-            h('dt', {}, 'Cancel'), h('dd', {}, 'Beside one account, this takes only that account out of the post.')),
+            h('dt', {}, 'Cancel'), h('dd', {}, 'Beside one account, this takes only that account out of the post. Once the publish time has passed on Facebook or YouTube, delete the post there instead.')),
           note('The buttons are gone once a post is live or its time is close. To post the video again, make a new post.'),
+        ],
+      },
+      {
+        title: 'Get told when something goes wrong',
+        intro: 'Airslot can send a notification when a post fails or misses its time, even while the page is closed.',
+        body: [
+          steps(
+            ['On the phone or computer that should get them, open your ', h('a', { href: '#/profile' }, 'Profile page'), '.'],
+            ['Under ', b('Notifications'), ', click ', b('Turn on'), ', then allow it when the browser asks.'],
+            ['Click ', b('Send a test'), '.'],
+          ),
+          see('the test notification on that device.'),
+          note(b('On iPhone and iPad: '), 'add Airslot to the Home Screen first, with Share, then Add to Home Screen in Safari. Turn notifications on from there.'),
+          note('Each device is turned on by itself, and logging out turns it off.'),
         ],
       },
       {
@@ -275,6 +290,19 @@ export function viewGuide(view, sub, { h, appState, toast }) {
             ['If you run the account, add it as a target user. See Part 7 of the ', h('a', { href: '#/guide/setup-tiktok' }, 'Setup: TikTok guide'), '.'],
             ['If someone else runs it, don\'t ask for their password. They need the app approved, as Part 10 of that guide explains, or they can post to TikTok from TikTok itself.'],
           ),
+        ],
+      },
+      {
+        title: 'Hear about it when the server goes down',
+        intro: "Airslot can't send anything while the server is off. Admins with notifications on hear about it once it is back. To hear right away, let Cloudflare tell you.",
+        body: [
+          steps(
+            ['Open the Cloudflare dashboard:', pageRow('https://dash.cloudflare.com/', 'the Cloudflare dashboard')],
+            ['Go to ', b('Alerts'), ', then ', b('Platform Notifications'), ', and click ', b('Create a Notification'), '.'],
+            ['Find ', b('Tunnel Health Alert'), ' and click ', b('Select'), '.'],
+            ['Give it a name, add your email, and click ', b('Create'), '.'],
+          ),
+          note('Cloudflare includes this alert with its Zero Trust plans, and it only covers a server behind a Cloudflare Tunnel. Its menu names change from time to time, so yours may differ slightly.'),
         ],
       },
       {
@@ -988,7 +1016,9 @@ export function viewGuide(view, sub, { h, appState, toast }) {
         fix('at most 5 drafts waiting in your inbox', 'TikTok limits how many videos can wait in one inbox in 24 hours.', 'Open the Inbox tab in the TikTok app and post the ones waiting there, then click Retry.'),
         fix("wasn't posted from your TikTok inbox within 3 days", 'Airslot stops waiting for a TikTok draft after 3 days.', 'If its notification is still in the Inbox tab of the TikTok app, post it from there. Otherwise click Retry to send a new one.'),
         fix("Edit or Add accounts is missing on a post", 'A post can only change until a minute before its time, and only while no part of it is live.', 'Make a new post with the same video instead.'),
-        fix('kept the old version', 'One platform refused the change, and the others took it.', 'Read the reason in the message, then click Save changes again. Only the platform that refused is tried again.'),
+        fix('kept the old version, or Still set to the earlier version', 'One platform refused the change, and the others took it.', 'Read the reason in the message, then click Edit and Save changes again. The accounts that already changed stay as they are.'),
+        fix('Not confirmed', 'Facebook or YouTube has the post, but Airslot lost the access it needs to check on it.', "Don't post it again, because it can still go live. Reconnect the account on the Accounts page, then click Check again."),
+        fix('this may already be live', "The publish time has passed, so Airslot no longer deletes the post for you.", 'Open the platform and delete the post there.'),
         fix('Missed', 'The publish time passed more than 2 hours ago while the post could not go out.', 'Click Publish now if you still want it, or Cancel if not.'),
         fix('YouTube is still holding the video as private', 'The Google project may need an audit by YouTube.', isAdmin ? 'Apply for the YouTube audit. The video can stay private until this is sorted out.' : 'Tell your admin. The video can stay private until this is sorted out.')),
       h('section', { class: 'card part' },

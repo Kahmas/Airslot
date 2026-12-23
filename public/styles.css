@@ -412,7 +412,6 @@ textarea { display: block; resize: vertical; min-height: 112px; }
 .cover-time { font-variant-numeric: tabular-nums; }
 .cover-panel input[type='range'] { display: block; width: 100%; min-height: 28px; margin: 0; accent-color: var(--text); }
 .file-button:focus-within { outline: 2px solid var(--accent-text); outline-offset: 2px; }
-.target-cover-note { color: var(--warn); }
 
 .dest { padding: 14px 0; border-top: 1px solid var(--line); }
 .dest:first-of-type { margin-top: 12px; }
@@ -511,6 +510,7 @@ details[open] summary { margin-bottom: 8px; }
 
 .attention { margin-bottom: 24px; border-color: var(--fail); }
 .attention h2 { color: var(--fail); }
+.inbox { margin-bottom: 24px; }
 .attention-context { margin-top: 12px; font-size: 0.8125rem; color: var(--muted); }
 
 .day-title { margin: 24px 0 12px; font-weight: 700; font-size: 1rem; letter-spacing: -0.015em; }
@@ -618,6 +618,7 @@ details[open] summary { margin-bottom: 8px; }
 .target-account { min-width: 0; font-size: 0.875rem; font-weight: 600; overflow-wrap: anywhere; }
 .target-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .target-detail { grid-column: 2 / -1; font-size: 0.8125rem; color: var(--muted); overflow-wrap: anywhere; }
+.target-behind, .target-cover-note { color: var(--warn); }
 
 /* Pills carry real publishing status, and the wording is never conveyed by color alone. */
 .pill {

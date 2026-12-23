@@ -395,8 +395,7 @@ test('an Instagram upload hiccup is retried without anyone pressing Retry, and g
   await h.settle();
   const waiting = h.target(id);
   assert.equal(waiting.status, 'uploading', 'it stays in progress, not Failed');
-  assert.equal(waiting.attempts, 1);
-  assert.match(waiting.error, /Request processing failed/);
+  assert.equal(waiting.error, null, 'the usual first hiccup is not shown as a problem');
 
   await h.advance(MINUTE);
   assert.notEqual(h.target(id).status, 'failed');
@@ -486,7 +485,7 @@ test('a second broken container after a fresh start still ends in Failed', async
 test('an upload that keeps failing ends in Failed with the reason, after the retries', () => withHarness(async (h) => {
   const air = h.clock.at + 2 * HOUR;
   const id = await h.schedule({ platform: 'instagram', at: air });
-  for (let i = 0; i < 5; i += 1) h.mock.failNext('POST /ig-api-upload', 400, UPLOAD_HICCUP);
+  for (let i = 0; i < 6; i += 1) h.mock.failNext('POST /ig-api-upload', 400, UPLOAD_HICCUP);
 
   h.clock.at = air - 15 * MINUTE;
   await h.advance(60 * MINUTE);
@@ -623,3 +622,108 @@ test('platform limits stop a schedule before it can fail later', async () => {
   assert.equal(blocked.status, 422);
   assert.match(blocked.data.error, /limit of 30 posts/);
 });
+
+test('a failed or missed post can be taken off the list with Cancel', () => withHarness(async (h) => {
+  const id = await h.schedule({ platform: 'instagram', at: h.clock.at + HOUR });
+  h.clock.at += 5 * HOUR;
+  await h.settle();
+  assert.equal(h.target(id).status, 'missed');
+  assert.equal((await h.api(`/api/targets/${id}/cancel`, { method: 'POST' })).status, 200);
+  assert.equal(h.target(id).status, 'canceled');
+  assert.equal((await h.api(`/api/targets/${id}/cancel`, { method: 'POST' })).status, 409);
+}));
+
+test('Cancel never deletes a video whose publish time has passed', () => withHarness(async (h) => {
+  for (const platform of ['facebook', 'youtube']) {
+    const at = h.clock.at + HOUR;
+    const id = await h.schedule({ platform, at });
+    await h.settle();
+    h.clock.at = at + 30_000;
+    const res = await h.api(`/api/targets/${id}/cancel`, { method: 'POST' });
+    assert.equal(res.status, 409);
+    assert.match(res.data.error, /may already be live/);
+    await h.settle();
+  }
+  assert.deepEqual(h.mock.state.deleted, []);
+}));
+
+test('a reel still scheduled on Facebook says so when access expires, and Cancel takes it off there', () => withHarness(async (h) => {
+  const id = await h.schedule({ platform: 'facebook', at: h.clock.at + 5 * HOUR });
+  await h.settle();
+  h.mock.state.tokens.delete('fb-page-token');
+  h.store.patchTarget(id, { next_run_at: h.clock.at });
+  await h.settle();
+  const [target] = (await h.api('/api/posts')).data.posts[0].targets;
+  assert.equal(target.mayStillGoLive, true);
+  assert.match(target.error, /Facebook still has this video and publishes it at its time/);
+
+  const blocked = await h.api(`/api/targets/${id}/cancel`, { method: 'POST' });
+  assert.equal(blocked.status, 502, 'it is not called canceled while Facebook would still publish it');
+  assert.match(blocked.data.error, /Reconnect the account/);
+  h.mock.state.tokens.add('fb-page-token');
+  assert.equal((await h.api(`/api/targets/${id}/cancel`, { method: 'POST' })).status, 200);
+  assert.equal(h.mock.state.reels.size, 0);
+  assert.equal(h.target(id).status, 'canceled');
+}));
+
+test('after its publish time, an unconfirmed reel can be let go without deleting it', () => withHarness(async (h) => {
+  const at = h.clock.at + HOUR;
+  const id = await h.schedule({ platform: 'facebook', at });
+  await h.settle();
+  h.mock.state.tokens.delete('fb-page-token');
+  h.clock.at = at + 5 * MINUTE;
+  await h.settle();
+  assert.match(h.target(id).error, /can't tell whether this went live on Facebook/);
+  assert.equal((await h.api(`/api/targets/${id}/cancel`, { method: 'POST' })).status, 200);
+  assert.deepEqual(h.mock.state.deleted, []);
+}));
+
+test('a long outage does not mark a reel failed while Facebook still holds it', () => withHarness(async (h) => {
+  const at = h.clock.at + 8 * HOUR;
+  const id = await h.schedule({ platform: 'facebook', at });
+  await h.settle();
+  h.store.patchTarget(id, { next_run_at: h.clock.at });
+  for (let i = 0; i < 8; i += 1) h.mock.failNext('GET /graph', 500, { error: { message: 'down', code: 2 } });
+  await h.advance(3 * HOUR);
+  assert.equal(h.target(id).status, 'handed_off');
+  await h.advance(6 * HOUR);
+  assert.equal(h.target(id).status, 'published');
+}));
+
+test('large uploads never hold up a post that is due, and an urgent upload gets a place', () => withHarness(async (h) => {
+  const { data } = await h.upload(sampleVideo());
+  const ready = await h.schedule({ platform: 'instagram', at: h.clock.at + 20 * MINUTE, video: data.video });
+  await h.advance(19 * MINUTE);
+  assert.equal(h.target(ready).status, 'ready');
+
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('video-upload')) await held;
+    return realFetch(url, init);
+  };
+  const running = [];
+  const pump = async (done) => {
+    for (let i = 0; i < 200 && !done(); i += 1) {
+      running.push(h.scheduler.tick());
+      await new Promise((resolve) => { setTimeout(resolve, 10); });
+    }
+    assert.ok(done());
+  };
+  try {
+    const big = [];
+    for (let i = 0; i < 3; i += 1) big.push(await h.schedule({ platform: 'facebook', at: h.clock.at + 9 * HOUR, video: data.video }));
+    await pump(() => big.every((id) => h.target(id).status === 'uploading' && h.scheduler.isBusy(id)));
+
+    const urgent = await h.schedule({ platform: 'instagram', at: h.clock.at + 10 * MINUTE, video: data.video });
+    h.clock.at += MINUTE;
+    await pump(() => h.target(ready).status === 'published');
+    await pump(() => h.target(urgent).status === 'processing');
+    assert.ok(big.every((id) => h.scheduler.isBusy(id)), 'the big uploads were still running all along');
+  } finally {
+    globalThis.fetch = realFetch;
+    release();
+    await Promise.all(running);
+  }
+}));

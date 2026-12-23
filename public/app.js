@@ -3,6 +3,7 @@ import { viewAdmin } from './admin.js';
 import { copyText } from './clipboard.js';
 import { emptyCover, renderCover } from './cover.js';
 import { viewGuide } from './guide.js';
+import { keepSubscription, stopNotifications } from './notifications.js';
 import { viewProfile } from './profile.js';
 
 const APP_NAME = 'Airslot';
@@ -686,6 +687,18 @@ const STATUS = {
 };
 const ACTIVE = new Set(['waiting', 'uploading', 'processing', 'ready', 'handed_off']);
 const NEEDS_ACTION = new Set(['failed', 'missed']);
+const isInInbox = (target) => target.platform === 'tiktok' && target.status === 'handed_off';
+// Facebook and YouTube publish these themselves, so past the time only they know whether it is live.
+const mayBeLive = (target) => target.publishAt <= Date.now() && (target.mayStillGoLive || (target.status === 'handed_off' && !isInInbox(target)));
+
+function cancelText(target, platform) {
+  if (isInInbox(target)) return "Airslot stops tracking it. TikTok can't take a draft back, so delete it from your TikTok inbox if you don't want it.";
+  if (mayBeLive(target)) return `Airslot stops tracking it. The publish time has passed, so it may already be live. If you don't want it, delete it on ${platform}.`;
+  if (target.status === 'handed_off' || target.mayStillGoLive) return `The video already waiting on ${platform} will be deleted from there.`;
+  if (target.status === 'failed' && target.platform === 'tiktok') return 'Airslot stops trying. If a draft did reach your TikTok inbox, delete it there.';
+  if (NEEDS_ACTION.has(target.status)) return 'Airslot stops trying, and this video will not go out on that account.';
+  return 'This video will not go out on that account.';
+}
 
 // TikTok only takes drafts, which the person posts from the TikTok app.
 function tiktokDetail(target) {
@@ -732,11 +745,18 @@ async function targetAction(path, successText) {
   }
 }
 
-function renderTarget(target) {
+function retryWords(target) {
+  if (target.mayStillGoLive) return 'Check again';
+  return target.status === 'missed' ? 'Publish now' : 'Retry';
+}
+
+// The same account can also show in a card at the top, so `place` keeps the two apart when focus returns after a refresh.
+function renderTarget(target, { place = 'slot', detail = targetDetail(target) } = {}) {
   const retrying = target.error && ACTIVE.has(target.status);
-  const inInbox = target.platform === 'tiktok' && target.status === 'handed_off';
-  const status = retrying ? { label: 'Retrying', tone: 'warn' } : inInbox ? { label: 'In inbox', tone: 'active' } : STATUS[target.status];
-  const detail = targetDetail(target);
+  const inInbox = isInInbox(target);
+  const status = retrying ? { label: 'Retrying', tone: 'warn' }
+    : inInbox ? { label: 'In inbox', tone: 'active' }
+      : target.mayStillGoLive ? { label: 'Not confirmed', tone: 'warn' } : STATUS[target.status];
   const platform = PLATFORMS[target.platform].name;
   const label = `${platform} ${target.accountName}`;
 
@@ -749,36 +769,34 @@ function renderTarget(target) {
       NEEDS_ACTION.has(target.status) && h('button', {
         class: 'btn btn-secondary btn-small',
         type: 'button',
-        'data-focus-key': `retry-${target.id}`,
-        'aria-label': `${target.status === 'missed' ? 'Publish now' : 'Retry'} on ${label}`,
-        onclick: () => targetAction(`/api/targets/${target.id}/retry`, `Running ${label} again.`),
-      }, target.status === 'missed' ? 'Publish now' : 'Retry'),
+        'data-focus-key': `${place}-retry-${target.id}`,
+        'aria-label': `${retryWords(target)} on ${label}`,
+        onclick: () => targetAction(`/api/targets/${target.id}/retry`, target.mayStillGoLive ? `Checking ${label} again.` : `Running ${label} again.`),
+      }, retryWords(target)),
       inInbox && target.caption && h('button', {
         class: 'btn btn-secondary btn-small',
         type: 'button',
-        'data-focus-key': `copy-${target.id}`,
+        'data-focus-key': `${place}-copy-${target.id}`,
         'aria-label': `Copy the caption for ${label}`,
         onclick: (event) => copyText(target.caption, event.currentTarget, toast),
       }, 'Copy caption'),
-      ACTIVE.has(target.status) && h('button', {
+      (NEEDS_ACTION.has(target.status) || (ACTIVE.has(target.status) && !mayBeLive(target))) && h('button', {
         class: 'btn btn-danger btn-small',
         type: 'button',
-        'data-focus-key': `cancel-${target.id}`,
+        'data-focus-key': `${place}-cancel-${target.id}`,
         'aria-label': `Cancel the post on ${label}`,
         onclick: async () => {
           const ok = await confirmAction({
             title: `Cancel the ${platform} post?`,
-            text: inInbox
-              ? "Airslot stops tracking it. TikTok can't take a draft back, so delete it from your TikTok inbox if you don't want it."
-              : target.status === 'handed_off'
-                ? `The video already waiting on ${platform} will be deleted from there.`
-                : 'This video will not go out on that account.',
+            text: cancelText(target, platform),
             okLabel: 'Cancel post',
           });
           if (ok) targetAction(`/api/targets/${target.id}/cancel`, `Canceled the post on ${label}.`);
         },
       }, 'Cancel')),
     detail && h('span', { class: 'target-detail' }, detail),
+    target.behind && h('span', { class: 'target-detail target-behind' },
+      `Still set to the earlier version, for ${formatWhen(target.publishAt)}. Click Edit, then Save changes, to try the change again.`),
     target.coverNote && h('span', { class: 'target-detail target-cover-note' }, target.coverNote));
 }
 
@@ -791,7 +809,7 @@ function nodeClass(post) {
 
 // What a change does on each platform, said before it is saved.
 function editEffects(post) {
-  const live = (platform) => post.targets.some((target) => target.platform === platform && target.status === 'handed_off');
+  const live = (platform) => post.targets.some((target) => target.platform === platform && (target.status === 'handed_off' || target.mayStillGoLive));
   return [
     live('facebook') && 'Facebook: the scheduled reel is deleted there and sent again, because Facebook has no way to change it.',
     live('youtube') && 'YouTube: the uploaded video is changed in place.',
@@ -805,6 +823,8 @@ function openEditPost(post) {
   const title = youtube && h('input', { type: 'text', id: 'edit-title', maxLength: 100, value: youtube.title ?? '' });
   const time = h('input', { type: 'datetime-local', id: 'edit-time', value: toLocalInput(post.publishAt) });
   const effects = editEffects(post);
+  // After a change only some accounts took, everything is sent again, so the rest can catch up or all of them go back.
+  let unfinished = post.targets.some((target) => target.behind);
 
   formDialog({
     title: 'Edit post',
@@ -828,13 +848,20 @@ function openEditPost(post) {
       const publishAt = time.value ? new Date(time.value).getTime() : NaN;
       if (!Number.isFinite(publishAt)) throw new Error('Choose a date and time.');
       const body = {};
-      if (caption.value !== post.caption) body.caption = caption.value;
-      if (title && title.value.trim() !== (youtube.title ?? '')) body.title = title.value;
+      if (unfinished || caption.value !== post.caption) body.caption = caption.value;
+      if (title && (unfinished || title.value.trim() !== (youtube.title ?? ''))) body.title = title.value;
       // The field has no seconds, so an untouched time keeps the exact one already set.
-      if (toLocalInput(publishAt) !== toLocalInput(post.publishAt)) body.publishAt = publishAt;
+      const moved = toLocalInput(publishAt) !== toLocalInput(post.publishAt);
+      if (moved || unfinished) body.publishAt = moved ? publishAt : post.publishAt;
       if (Object.keys(body).length === 0) return;
-      await api(`/api/posts/${post.id}`, { method: 'PATCH', body });
-      toast(body.publishAt ? `Moved to ${formatWhen(body.publishAt)}.` : 'Saved.');
+      try {
+        await api(`/api/posts/${post.id}`, { method: 'PATCH', body });
+      } catch (err) {
+        unfinished = true;
+        loadSchedule();
+        throw err;
+      }
+      toast(moved ? `Moved to ${formatWhen(publishAt)}.` : 'Saved.');
       await loadSchedule();
     },
   });
@@ -909,7 +936,7 @@ function renderSlot(post, nowMs) {
       h('div', { class: 'slot-body' },
         h('p', { class: `slot-caption ${post.caption ? '' : 'empty'}` }, post.caption || 'No caption'),
         h('p', { class: 'slot-file' }, `${post.video.originalName}, ${formatDuration(post.video.durationSec)}`),
-        h('ul', { class: 'target-list' }, post.targets.map(renderTarget)),
+        h('ul', { class: 'target-list' }, post.targets.map((target) => renderTarget(target))),
         post.editable && h('div', { class: 'slot-actions' },
           h('button', {
             class: 'btn btn-secondary btn-small',
@@ -935,7 +962,9 @@ function renderSlot(post, nowMs) {
             onclick: async () => {
               const ok = await confirmAction({
                 title: 'Remove from the schedule?',
-                text: 'The record and the video file are deleted from this app. Posts that already went live stay on the platforms.',
+                text: post.targets.some((target) => target.mayStillGoLive)
+                  ? "The record and the video file are deleted from this app. A post marked Not confirmed can still go live on its platform. Cancel it first if you don't want that."
+                  : 'The record and the video file are deleted from this app. Posts that already went live stay on the platforms.',
                 okLabel: 'Remove',
               });
               if (!ok) return;
@@ -959,7 +988,19 @@ function renderAttention(posts) {
     h('h2', { class: 'card-title', id: 'attention-title' }, `Needs attention: ${items.length}`),
     items.map(({ post, target }) => h('div', {},
       h('p', { class: 'attention-context' }, `${formatWhen(post.publishAt)}, ${post.video.originalName}`),
-      h('ul', { class: 'target-list', style: 'margin-top:6px' }, renderTarget(target)))));
+      h('ul', { class: 'target-list', style: 'margin-top:6px' }, renderTarget(target, { place: 'attention' })))));
+}
+
+// Drafts only go live once someone posts them, so they stay in view until then, however old they are.
+function renderInbox(posts) {
+  const items = posts.flatMap((post) => post.targets.filter(isInInbox).map((target) => ({ post, target })));
+  if (items.length === 0) return null;
+  return h('section', { class: 'card inbox', 'aria-labelledby': 'inbox-title' },
+    h('h2', { class: 'card-title', id: 'inbox-title' }, `Waiting in your TikTok inbox: ${items.length}`),
+    h('p', { class: 'card-sub' }, 'Open the notification in the TikTok app, paste the caption, and post it.'),
+    items.map(({ post, target }) => h('div', {},
+      h('p', { class: 'attention-context' }, `${formatWhen(post.publishAt)}, ${post.video.originalName}`),
+      h('ul', { class: 'target-list', style: 'margin-top:6px' }, renderTarget(target, { place: 'inbox', detail: target.error ? targetDetail(target) : null })))));
 }
 
 function renderMonth(posts) {
@@ -1032,7 +1073,8 @@ function renderTimeline(posts, nowMs) {
   const startOfToday = new Date().setHours(0, 0, 0, 0);
   const visible = schedule.selectedDay
     ? posts.filter((post) => dayKey(post.publishAt) === schedule.selectedDay)
-    : posts.filter((post) => post.publishAt >= startOfToday);
+    // A post from before midnight stays until it is settled. TikTok drafts have their own card for that.
+    : posts.filter((post) => post.publishAt >= startOfToday || post.targets.some((target) => ACTIVE.has(target.status) && !isInInbox(target)));
 
   if (visible.length === 0) {
     return statePanel(
@@ -1110,7 +1152,7 @@ function renderSchedule() {
   } else {
     sub = scheduleSummary(schedule.posts, nowMs);
     content = h('div', { class: 'schedule' },
-      h('div', {}, renderAttention(schedule.posts), renderTimeline(schedule.posts, nowMs)),
+      h('div', {}, renderAttention(schedule.posts), renderInbox(schedule.posts), renderTimeline(schedule.posts, nowMs)),
       h('aside', { class: 'schedule-side' }, renderMonth(schedule.posts)));
   }
 
@@ -1380,6 +1422,7 @@ function showLoggedOut() {
 
 async function signOut() {
   try {
+    await stopNotifications(api);
     await api('/api/auth/logout', { method: 'POST' });
     session = await api('/api/session');
     showLoggedOut();
@@ -1392,6 +1435,7 @@ async function enterApp() {
   session = await api('/api/session');
   accessNotice = null;
   await loadState();
+  keepSubscription(api);
   location.replace(`#/${ROUTES[location.hash.split('/')[1]] ? location.hash.split('/')[1] : 'schedule'}`);
   route();
 }
@@ -1467,8 +1511,10 @@ async function start() {
   document.getElementById('logout-button').addEventListener('click', signOut);
   try {
     session = await api('/api/session');
-    if (session.user) await loadState();
-    else paintShell();
+    if (session.user) {
+      await loadState();
+      keepSubscription(api);
+    } else paintShell();
   } catch (err) {
     view.replaceChildren(statePanel(
       "The app isn't responding",

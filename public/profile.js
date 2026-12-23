@@ -1,3 +1,5 @@
+import { renderNotifications } from './notifications.js';
+
 export function viewProfile(view, { h, api, appState, toast, pageHead, formatStorage, refreshState, signOut }) {
   const { user } = appState;
 
@@ -72,6 +74,7 @@ export function viewProfile(view, { h, api, appState, toast, pageHead, formatSto
       h('section', { class: 'card profile-session' },
         h('p', { class: 'field-hint' }, 'Scheduled posts still go out after you log out.'),
         h('button', { class: 'btn btn-secondary profile-logout', type: 'button', onclick: signOut }, 'Log out')),
+      renderNotifications({ h, api, toast }),
       h('section', { class: 'card' },
         h('h2', { class: 'card-title' }, 'Storage'),
         storageLine,

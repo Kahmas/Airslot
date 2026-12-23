@@ -151,11 +151,23 @@ Until a minute before its time, and as long as no part of it is live, a post on 
 - **Add accounts** sends the same video, caption, cover, and time to more connected accounts, with the same checks as a new post. An account canceled from the post can be added back. One that failed is retried with Retry instead.
 - **Cancel** beside one account takes only that account out of the post.
 
-If one platform refuses a change, the others keep it, the message names the one that didn't, and saving again only redoes that one.
+If one platform refuses a change, the others keep it, and the post shows which account is still set to the earlier version. Saving again only redoes that one.
+
+Cancel stops deleting videos on Facebook and YouTube once the publish time has passed, because the post may already be live. It has to be deleted on the platform from then on.
+
+If access to an account expires after its post was handed to Facebook or YouTube, that post shows **Not confirmed** instead of Failed, because the platform still publishes it.
 
 A post that is less than 2 hours late still goes out as soon as the app is back on. Beyond that it is marked **Missed** and waits for you to press **Publish now**, so content never goes out late without you knowing.
 
 Because Instagram depends on the app running, regular use calls for a server that stays on.
+
+## Notifications
+
+Profile has a **Notifications** card. Each phone or computer turned on there gets a notification when a post fails or misses its time, even with the page closed. Logging out turns it off for that device.
+
+This uses the browser's own push service (Google, Mozilla, Apple, or Microsoft), so there is no extra account or key to set up. The message is encrypted for that browser, and the server only contacts those four services. It needs HTTPS. On iPhone and iPad, the app has to be added to the Home Screen first.
+
+Nothing can be sent while the server is off. Admins get a notification once it is back, saying how long it was off. To hear about it right away on a server behind a Cloudflare Tunnel, turn on the [Tunnel Health Alert](https://developers.cloudflare.com/notifications/notification-available/) in the Cloudflare dashboard.
 
 ## Running on a server
 

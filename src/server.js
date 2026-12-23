@@ -9,8 +9,8 @@ import { registerCovers } from './covers.js';
 import { HttpError } from './http-error.js';
 import { accountLimitFor, storageLimitFor } from './limits.js';
 import { registerOAuth } from './oauth.js';
-import { AuthError } from './platforms/http.js';
-import { DAILY_LIMITS, SHARED_YOUTUBE_UPLOADS_PER_DAY } from './platforms/index.js';
+import { AuthError, PermanentError } from './platforms/http.js';
+import { DAILY_LIMITS, mayStillGoLive, SHARED_YOUTUBE_UPLOADS_PER_DAY } from './platforms/index.js';
 import { publicSite } from './site.js';
 import { ACTIVE_STATUSES, coverFile, videoFiles } from './store.js';
 import { clearAbandonedUploads, registerUploads } from './uploads.js';
@@ -21,6 +21,7 @@ const DAY_MS = 24 * 3_600_000;
 const MIN_LEAD_MS = 60_000;
 // How long a post being changed is kept from the scheduler, in case the server stops in the middle.
 const EDIT_LEASE_MS = 10 * 60_000;
+const BUSY = 'The video is being processed. Try again in a moment.';
 const PLATFORM_NAMES = { instagram: 'Instagram', facebook: 'Facebook', youtube: 'YouTube', tiktok: 'TikTok' };
 
 function hostGuard(config) {
@@ -59,9 +60,16 @@ function versionedAssets(dir) {
   const page = readFileSync(path.join(dir, 'index.html'), 'utf8')
     .replace('href="/styles.css"', `href="${prefix}/styles.css"`)
     .replace('src="/app.js"', `src="${prefix}/app.js"`)
+    .replace('href="/manifest.webmanifest"', `href="${prefix}/manifest.webmanifest"`)
     .replaceAll('href="/icon.png"', `href="${prefix}/icon.png"`)
     .replace('src="/icon.png"', `src="${prefix}/icon.png"`);
   return { dir, prefix, page };
+}
+
+// Still at the caption or time from before the last edit, because its platform refused the change.
+function isBehind(target, post, nowMs) {
+  if (post.publish_at <= nowMs || !(ACTIVE_STATUSES.includes(target.status) || mayStillGoLive(target))) return false;
+  return target.publish_at !== post.publish_at || (!target.own_caption && target.caption !== post.caption);
 }
 
 function targetView(target) {
@@ -76,6 +84,7 @@ function targetView(target) {
     nextRunAt: target.next_run_at,
     remoteUrl: target.remote_url,
     coverNote: target.stage.coverNote ?? null,
+    mayStillGoLive: mayStillGoLive(target),
     accountId: target.account_id,
     // TikTok drafts arrive without a caption, so the schedule offers it for copying.
     ...(target.platform === 'tiktok' ? { caption: target.caption } : {}),
@@ -88,7 +97,7 @@ function postIsEditable(post, targets, nowMs) {
   return post.publish_at >= nowMs + MIN_LEAD_MS && !targets.some((target) => target.status === 'published');
 }
 
-export function createApp({ config, store, scheduler, platforms, now = Date.now }) {
+export function createApp({ config, store, scheduler, platforms, notifier, now = Date.now }) {
   const app = express();
   const videosDir = path.join(config.dataDir, 'videos');
   mkdirSync(videosDir, { recursive: true });
@@ -117,6 +126,12 @@ export function createApp({ config, store, scheduler, platforms, now = Date.now 
   app.get(['/', '/index.html'], (req, res) => {
     res.set('Cache-Control', 'no-cache').type('html').send(assets.page);
   });
+  // Notifications need these two at a fixed address: a service worker only covers pages below its own.
+  for (const name of ['sw.js', 'icon.png']) {
+    app.get(`/${name}`, (req, res) => {
+      res.set('Cache-Control', 'no-cache').sendFile(name, { root: assets.dir, cacheControl: false });
+    });
+  }
   app.use(assets.prefix, express.static(assets.dir, { index: false, maxAge: '1y', immutable: true }));
   app.use('/fonts', express.static(path.join(ROOT, 'node_modules/@fontsource-variable/plus-jakarta-sans/files'), { maxAge: '30d', immutable: true }));
 
@@ -137,6 +152,7 @@ export function createApp({ config, store, scheduler, platforms, now = Date.now 
   // Everything below belongs to whoever is logged in, and every lookup is limited to that person.
   app.use('/api', auth.requireUser);
 
+  notifier.register(app);
   registerAdmin(app, { config, store, requireAdmin: auth.requireAdmin, videosDir });
   clearAbandonedUploads(videosDir);
   registerUploads(app, { config, store, videosDir, now, removeVideoFiles });
@@ -235,7 +251,13 @@ export function createApp({ config, store, scheduler, platforms, now = Date.now 
     if (usedAround(account.id, account.platform, publishAt, excludePostId) >= limit) {
       throw new HttpError(422, limitMessage(account.name, account.platform));
     }
-    return { accountId: account.id, platform: account.platform, ...text, madeForKids: Boolean(target.madeForKids) };
+    return {
+      accountId: account.id,
+      platform: account.platform,
+      ...text,
+      ownCaption: text.caption !== caption,
+      madeForKids: Boolean(target.madeForKids),
+    };
   }
 
   function checkYouTubeAllowance(prepared) {
@@ -283,11 +305,22 @@ export function createApp({ config, store, scheduler, platforms, now = Date.now 
             // Only needed while accounts can still be added.
             ...(editable ? { checks: checkVideo(info) } : {}),
           },
-          targets: post.targets.map(targetView),
+          targets: post.targets.map((target) => ({ ...targetView(target), behind: isBehind(target, post, nowMs) })),
         };
       });
     res.json({ posts, serverTime: nowMs });
   });
+
+  // Destinations being changed on their platform right now, which the scheduler and other requests leave alone.
+  const changing = new Set();
+  const isBusy = (id) => scheduler.isBusy(id) || changing.has(id);
+  function lease(target) {
+    changing.add(target.id);
+    store.patchTarget(target.id, { next_run_at: now() + EDIT_LEASE_MS });
+  }
+
+  // Facebook and YouTube publish these by themselves.
+  const passedToPlatform = (target) => target.platform !== 'tiktok' && (target.status === 'handed_off' || mayStillGoLive(target));
 
   function loadEditablePost(req) {
     const post = store.getPostFor(req.user.id, req.params.id);
@@ -343,9 +376,9 @@ export function createApp({ config, store, scheduler, platforms, now = Date.now 
       .map((target) => ({
         target,
         next: {
-          caption: target.caption === post.caption ? caption : target.caption,
+          caption: target.own_caption ? target.caption : caption,
           title: target.platform === 'youtube' && title != null ? title : target.title,
-          publish_at: moved ? publishAt : target.publish_at,
+          publish_at: publishAt,
         },
       }))
       .filter(({ target, next }) => next.caption !== target.caption || next.title !== target.title || next.publish_at !== target.publish_at);
@@ -355,37 +388,44 @@ export function createApp({ config, store, scheduler, platforms, now = Date.now 
       if (problem) throw new HttpError(422, `${target.account_name}: ${problem}`);
       const limit = DAILY_LIMITS[target.platform];
       // A TikTok draft already sent stays where it is, so only one still waiting can run into the limit.
-      if (moved && ACTIVE_STATUSES.includes(target.status) && (target.platform !== 'tiktok' || target.status === 'waiting') && usedAround(target.account_id, target.platform, publishAt, post.id) >= limit) {
+      if (next.publish_at !== target.publish_at && ACTIVE_STATUSES.includes(target.status) && (target.platform !== 'tiktok' || target.status === 'waiting') && usedAround(target.account_id, target.platform, publishAt, post.id) >= limit) {
         throw new HttpError(422, limitMessage(target.account_name, target.platform));
       }
     }
-    const live = changes.filter(({ target }) => ACTIVE_STATUSES.includes(target.status));
-    if (live.some(({ target }) => scheduler.isBusy(target.id))) throw new HttpError(409, 'The video is being processed. Try again in a moment.');
+    const onPlatform = (target) => ACTIVE_STATUSES.includes(target.status) || mayStillGoLive(target);
+    const live = changes.filter(({ target }) => onPlatform(target));
+    if (live.some(({ target }) => isBusy(target.id))) throw new HttpError(409, BUSY);
     // Nothing in between awaits, so the scheduler can't pick these up while the platforms are being told.
-    for (const { target } of live) store.patchTarget(target.id, { next_run_at: now() + EDIT_LEASE_MS });
+    for (const { target } of live) lease(target);
 
     const failures = [];
     for (const { target, next } of changes) {
-      if (!ACTIVE_STATUSES.includes(target.status)) {
+      if (!onPlatform(target)) {
         store.patchTarget(target.id, next);
         continue;
       }
       const account = store.getAccount(target.account_id);
+      // One Airslot lost track of is still scheduled there, so it is changed there and then followed again.
+      const { failedFrom, restart, ...stage } = target.stage;
+      const followed = { status: failedFrom && !ACTIVE_STATUSES.includes(target.status) ? failedFrom : target.status, stage };
       try {
-        const patch = await platforms[target.platform].edit({ ...target, ...next }, account, scheduler.context);
-        store.patchTarget(target.id, { ...next, error: null, attempts: 0, ...patch, next_run_at: patch.next_run_at ?? now() });
+        if (passedToPlatform(target) && now() >= target.publish_at) throw new PermanentError('its earlier publish time has passed.');
+        const patch = await platforms[target.platform].edit({ ...target, ...followed, ...next }, account, scheduler.context);
+        store.patchTarget(target.id, { ...next, ...followed, error: null, attempts: 0, ...patch, next_run_at: patch.next_run_at ?? now() });
       } catch (err) {
-        store.patchTarget(target.id, { next_run_at: now() });
+        store.patchTarget(target.id, { next_run_at: ACTIVE_STATUSES.includes(target.status) ? now() : null });
         if (err instanceof AuthError) store.markNeedsReconnect(account.id);
         const reason = err instanceof AuthError ? 'its access has expired, so reconnect it on the Accounts page.' : err.message;
         failures.push(`${PLATFORM_NAMES[target.platform]} ${target.account_name} kept the old version: ${reason}`);
         console.error(`[edit ${target.platform}] ${target.id}: ${err.message}${err.detail ? ` (${err.detail})` : ''}`);
+      } finally {
+        changing.delete(target.id);
       }
     }
+    // Whatever changed decides what the post says. A destination left behind is marked, and saving again redoes only that one.
+    if (failures.length === 0 || failures.length < changes.length) store.updatePost(post.id, { caption, publishAt });
     scheduler.kick();
-    // The post keeps its old values until every destination took the new ones, so saving again only redoes the rest.
     if (failures.length > 0) throw new HttpError(502, `Not everything changed. ${failures.join(' ')} Save again to try once more.`);
-    store.updatePost(post.id, { caption, publishAt });
     res.json({ ok: true });
   });
 
@@ -425,12 +465,28 @@ export function createApp({ config, store, scheduler, platforms, now = Date.now 
 
   app.post('/api/targets/:id/cancel', async (req, res) => {
     const target = loadTarget(req);
-    if (!ACTIVE_STATUSES.includes(target.status)) throw new HttpError(409, 'This destination is no longer active.');
-    if (scheduler.isBusy(target.id)) throw new HttpError(409, 'The video is being processed. Try again in a moment.');
-    try {
-      await platforms[target.platform].cancel(target, store.getAccount(target.account_id), scheduler.context);
-    } catch (err) {
-      throw new HttpError(502, `Couldn't cancel on the platform: ${err.message}`);
+    const active = ACTIVE_STATUSES.includes(target.status);
+    if (!active && target.status !== 'failed' && target.status !== 'missed') throw new HttpError(409, 'This destination is no longer active.');
+    if (isBusy(target.id)) throw new HttpError(409, BUSY);
+    const platform = PLATFORM_NAMES[target.platform];
+    const mayBeLive = passedToPlatform(target) && now() >= target.publish_at;
+    // Deleting here could take down a video people are already watching.
+    if (active && mayBeLive) {
+      throw new HttpError(409, `The publish time has passed, so this may already be live on ${platform}. If you don't want it, delete it there.`);
+    }
+    if (active || (mayStillGoLive(target) && !mayBeLive)) {
+      lease(target);
+      try {
+        await platforms[target.platform].cancel(target, store.getAccount(target.account_id), scheduler.context);
+      } catch (err) {
+        store.patchTarget(target.id, { next_run_at: active ? target.next_run_at : null });
+        if (err instanceof AuthError) {
+          throw new HttpError(502, `Access to ${target.account_name} has expired, so ${platform} still has this video. Reconnect the account and cancel again, or delete the video on ${platform}.`);
+        }
+        throw new HttpError(502, `Couldn't cancel on the platform: ${err.message}`);
+      } finally {
+        changing.delete(target.id);
+      }
     }
     store.patchTarget(target.id, { status: 'canceled', next_run_at: null, error: null });
     res.json({ target: targetView(store.getTarget(target.id)) });

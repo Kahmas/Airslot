@@ -43,6 +43,9 @@ export function loadConfig(env = process.env) {
       host: env.SITE_HOST?.toLowerCase() || null,
       contactEmail: env.SITE_CONTACT_EMAIL || null,
     },
+    push: {
+      fetch: globalThis.fetch,
+    },
     demo: false,
     ffprobe: env.FFPROBE_PATH || 'ffprobe',
     ffmpeg: env.FFMPEG_PATH || 'ffmpeg',

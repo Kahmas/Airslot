@@ -4,6 +4,8 @@ const POLL_MS = 60_000;
 const PROCESSING_TIMEOUT_MS = 20 * 60_000;
 const COVER_REFUSED = "Instagram didn't accept the cover, so it picked its own.";
 const ALREADY_UPLOADED = /not in the status to upload/i;
+const MAY_HAVE_ARRIVED = /^Request processing failed/i;
+const RECHECK_MS = 5_000;
 
 // A frame needs only its position. An uploaded image has to be fetched by Instagram from a link.
 function coverParams(target, stage, ctx) {
@@ -69,6 +71,10 @@ export function createInstagram(config) {
           } catch (err) {
             // Seen live: the first upload answered "Request processing failed" yet the video had arrived, so the
             // retry was told the container no longer takes uploads. Processing then shows whether it worked.
+            // It happens on most uploads, so the first one is checked again quietly instead of shown as a problem.
+            if (MAY_HAVE_ARRIVED.test(err.message) && !stage.rechecked) {
+              return { stage: { ...stage, rechecked: true }, next_run_at: now + RECHECK_MS };
+            }
             if (!ALREADY_UPLOADED.test(err.message)) throw err;
             return { status: 'processing', stage: { ...stage, uploadedAt: now, uploadUnsure: true }, next_run_at: now };
           }

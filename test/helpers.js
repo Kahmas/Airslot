@@ -166,6 +166,7 @@ export async function startHarness({ processingPolls = 1, appPassword = null, si
     mock,
     store: app.store,
     scheduler: app.scheduler,
+    notifier: app.notifier,
     ownerId,
     ownerCookie,
     accounts,

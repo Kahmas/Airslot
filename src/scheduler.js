@@ -1,19 +1,27 @@
 import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { AuthError, PermanentError, WaitError } from './platforms/http.js';
+import { mayStillGoLive } from './platforms/index.js';
 import { coverFile, videoFiles } from './store.js';
 
 const MINUTE = 60_000;
 const SWEEP_EVERY_MS = 60 * MINUTE;
 const BACKOFF_MS = [MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE];
+const RECHECK_MS = 30 * MINUTE;
+const HEARTBEAT_MS = MINUTE;
+// An upload this close to its publish time doesn't wait behind ones that have hours left.
+const URGENT_MS = 30 * MINUTE;
+const TIKTOK_DRAFT_MS = 3 * 24 * 60 * MINUTE;
+const PLATFORM_NAMES = { facebook: 'Facebook', youtube: 'YouTube' };
 const NOT_YET_LIVE = new Set(['waiting', 'uploading', 'processing', 'ready']);
 
-export function createScheduler({ store, platforms, config, now = Date.now, log = console }) {
+export function createScheduler({ store, platforms, config, now = Date.now, log = console, onProblem = () => {} }) {
   const { tickMs, concurrency, missedGraceMs } = config.schedule;
   const videosDir = path.join(config.dataDir, 'videos');
   const inFlight = new Map();
   let timer = null;
   let lastSweep = -Infinity;
+  let lastBeat = -Infinity;
 
   // Only ever touches this server's record and file. Nothing here calls a platform, so what went live stays live.
   function sweepOldPosts() {
@@ -41,6 +49,23 @@ export function createScheduler({ store, platforms, config, now = Date.now, log 
     const { skipCover, coverNote, ...kept } = target.stage;
     const stage = { ...(skipCover ? kept : target.stage), failedFrom: target.status, restart: Boolean(err.restart) };
     store.patchTarget(target.id, { status: 'failed', stage, error: err.message, next_run_at: null });
+    onProblem(store.getTarget(target.id));
+  }
+
+  function expiredAccess(target) {
+    const platform = PLATFORM_NAMES[target.platform];
+    if (!mayStillGoLive({ ...target, status: 'failed', stage: { failedFrom: target.status } })) {
+      return 'Access to this account has expired. Reconnect it on the Accounts page, then retry.';
+    }
+    return now() < target.publish_at
+      ? `Access to this account has expired, but ${platform} still has this video and publishes it at its time. Don't post it again. Reconnect on the Accounts page, then check again.`
+      : `Access to this account has expired, so Airslot can't tell whether this went live on ${platform}. Look there first. To let Airslot check, reconnect on the Accounts page, then check again.`;
+  }
+
+  // The platform already has these, so an outage says nothing about whether they will go out.
+  function worthRechecking(target) {
+    if (target.status !== 'handed_off') return false;
+    return now() <= target.publish_at + (target.platform === 'tiktok' ? TIKTOK_DRAFT_MS : missedGraceMs);
   }
 
   async function run(target) {
@@ -53,6 +78,7 @@ export function createScheduler({ store, platforms, config, now = Date.now, log 
         error: 'The publish time passed while the app was off or kept failing.',
         next_run_at: null,
       });
+      onProblem(store.getTarget(target.id));
       return;
     }
 
@@ -63,7 +89,7 @@ export function createScheduler({ store, platforms, config, now = Date.now, log 
     } catch (err) {
       if (err instanceof AuthError) {
         store.markNeedsReconnect(account.id);
-        fail(target, new PermanentError('Access to this account has expired. Reconnect it on the Accounts page, then retry.'));
+        fail(target, new PermanentError(expiredAccess(target)));
       } else if (err instanceof PermanentError) {
         fail(target, err);
       } else if (err instanceof WaitError) {
@@ -71,6 +97,8 @@ export function createScheduler({ store, platforms, config, now = Date.now, log 
         // Waiting past the point where the post would be marked Missed only hides the reason.
         if (retryAt > target.publish_at + missedGraceMs) fail(target, new PermanentError(`${err.message} Press Retry once it has lifted.`));
         else store.patchTarget(target.id, { error: err.message, next_run_at: retryAt });
+      } else if (target.attempts >= BACKOFF_MS.length && worthRechecking(target)) {
+        store.patchTarget(target.id, { error: err.message, next_run_at: now() + RECHECK_MS });
       } else if (target.attempts >= BACKOFF_MS.length) {
         fail(target, err);
       } else {
@@ -85,6 +113,10 @@ export function createScheduler({ store, platforms, config, now = Date.now, log 
   }
 
   function tick() {
+    if (now() - lastBeat >= HEARTBEAT_MS) {
+      lastBeat = now();
+      store.setMeta('last_seen', String(lastBeat));
+    }
     if (now() - lastSweep >= SWEEP_EVERY_MS) {
       lastSweep = now();
       try {
@@ -93,16 +125,23 @@ export function createScheduler({ store, platforms, config, now = Date.now, log 
         log.error(err);
       }
     }
-    for (const target of store.dueTargets(now(), concurrency + inFlight.size)) {
-      if (inFlight.size >= concurrency) break;
+    // Sending a file can take many minutes, so uploads have places of their own and never hold up a post that is due.
+    const due = store.dueTargets(now()).sort((a, b) => a.publish_at - b.publish_at);
+    for (const target of due) {
       if (inFlight.has(target.id)) continue;
+      const uploads = target.status === 'uploading';
+      const urgent = uploads && target.publish_at - now() <= URGENT_MS;
+      const running = [...inFlight.values()].filter((entry) => entry.uploads === uploads).length;
+      if (running >= concurrency + (urgent ? 1 : 0)) continue;
       const job = run(target)
         .catch((err) => log.error(err))
         .finally(() => inFlight.delete(target.id));
-      inFlight.set(target.id, job);
+      inFlight.set(target.id, { uploads, job });
     }
-    return Promise.all(inFlight.values());
+    return settled();
   }
+
+  const settled = () => Promise.all([...inFlight.values()].map((entry) => entry.job));
 
   return {
     tick,
@@ -114,7 +153,7 @@ export function createScheduler({ store, platforms, config, now = Date.now, log 
     },
     async stop() {
       clearInterval(timer);
-      await Promise.all(inFlight.values());
+      await settled();
     },
     context: ctx,
   };

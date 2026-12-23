@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { createNotifier } from './notifier.js';
 import { createPlatforms } from './platforms/index.js';
 import { createScheduler } from './scheduler.js';
 import { createApp } from './server.js';
@@ -11,8 +12,9 @@ export async function boot(config, { now = Date.now, autoStart = true, log = con
   const vault = createVault(loadKey(path.join(config.dataDir, 'secret.key')));
   const store = createStore(path.join(config.dataDir, 'airslot.db'), vault, now);
   const platforms = createPlatforms(config);
-  const scheduler = createScheduler({ store, platforms, config, now, log });
-  const app = createApp({ config, store, scheduler, platforms, now });
+  const notifier = createNotifier({ config, store, vault, now, log });
+  const scheduler = createScheduler({ store, platforms, config, now, log, onProblem: notifier.onProblem });
+  const app = createApp({ config, store, scheduler, platforms, notifier, now });
 
   const server = await new Promise((resolve, reject) => {
     const listening = app.listen(config.port, config.host, (err) => (err ? reject(err) : resolve(listening)));
@@ -21,11 +23,16 @@ export async function boot(config, { now = Date.now, autoStart = true, log = con
     config.port = server.address().port;
     config.baseUrl = `http://localhost:${config.port}`;
   }
-  if (autoStart) scheduler.start();
+  if (autoStart) {
+    // Read before the first tick writes a new sign of life.
+    notifier.reportDowntime().catch((err) => log.error(err));
+    scheduler.start();
+  }
 
   return {
     store,
     scheduler,
+    notifier,
     server,
     async close() {
       await scheduler.stop();

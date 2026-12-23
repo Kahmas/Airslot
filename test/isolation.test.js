@@ -560,12 +560,14 @@ test('an existing database upgrades in place, and the first admin takes everythi
     old.prepare("INSERT INTO videos (id, file_name, original_name, size, info, created_at) VALUES ('vid-1', 'vid-1.mp4', 'clip.mp4', 500, '{\"durationSec\":4}', 1)").run();
     old.prepare("INSERT INTO posts (id, video_id, caption, publish_at, created_at) VALUES ('post-1', 'vid-1', 'halo', 1000, 1)").run();
     old.prepare("INSERT INTO targets (id, post_id, account_id, platform, caption, publish_at, status, next_run_at, updated_at) VALUES ('tgt-1', 'post-1', 'acc-1', 'instagram', 'halo', 1000, 'waiting', 900, 1)").run();
+    old.prepare("INSERT INTO targets (id, post_id, account_id, platform, caption, publish_at, status, next_run_at, updated_at) VALUES ('tgt-2', 'post-1', 'acc-1', 'instagram', 'beda', 1000, 'canceled', NULL, 1)").run();
     old.close();
 
     const store = createStore(dbPath, vault, () => 5000);
     assert.ok(existsSync(`${dbPath}.before-users`), 'a copy is kept from before the upgrade');
     assert.equal(store.dueTargets(5000, 10).length, 1, 'a queued post keeps running through the upgrade');
     assert.equal(store.getAccount('acc-1').token, 'live-token');
+    assert.deepEqual([store.getTarget('tgt-1').own_caption, store.getTarget('tgt-2').own_caption], [0, 1], 'an account with its own caption is still known as one');
 
     const adminId = store.createFirstAdmin({ username: 'boss', passwordHash: 'x' });
     assert.equal(store.listAccounts(adminId).length, 1);

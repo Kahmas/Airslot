@@ -19,6 +19,18 @@ const USER_TABLES = `
     expires_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL
   );
+  -- A browser that asked for notifications. It goes with its login, so logging out stops them.
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    session_hash TEXT NOT NULL REFERENCES sessions (token_hash) ON DELETE CASCADE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS invites (
     code TEXT PRIMARY KEY,
     created_by TEXT NOT NULL REFERENCES users (id),
@@ -82,7 +94,8 @@ const SCHEMA = `
     error TEXT,
     attempts INTEGER NOT NULL DEFAULT 0,
     next_run_at INTEGER,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    own_caption INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS targets_due ON targets (status, next_run_at);
   CREATE INDEX IF NOT EXISTS accounts_user ON accounts (user_id);
@@ -96,7 +109,7 @@ const ACTIVE_SQL = ACTIVE_STATUSES.map((status) => `'${status}'`).join(',');
 const PATCHABLE = new Set(['status', 'stage', 'remote_id', 'remote_url', 'error', 'attempts', 'next_run_at', 'publish_at', 'caption', 'title']);
 
 const TARGET_SELECT = `
-  SELECT t.*, v.file_name, v.id AS video_id, v.has_cover, v.cover_offset_ms, v.cover_token, a.name AS account_name, p.user_id AS owner_id
+  SELECT t.*, v.file_name, v.original_name, v.id AS video_id, v.has_cover, v.cover_offset_ms, v.cover_token, a.name AS account_name, p.user_id AS owner_id
   FROM targets t
   JOIN posts p ON p.id = t.post_id
   JOIN videos v ON v.id = p.video_id
@@ -157,6 +170,14 @@ function addColumns(db, table, definitions) {
   }
 }
 
+// Until this column existed, a caption that differed from the post's was the only sign of an account having its own.
+function addOwnCaption(db) {
+  const columns = db.prepare('PRAGMA table_info(targets)').all().map((column) => column.name);
+  if (columns.includes('own_caption')) return;
+  addColumns(db, 'targets', { own_caption: 'INTEGER NOT NULL DEFAULT 0' });
+  db.exec('UPDATE targets SET own_caption = 1 WHERE caption != (SELECT caption FROM posts WHERE posts.id = targets.post_id)');
+}
+
 export function createStore(dbPath, vault, now = Date.now) {
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
@@ -171,6 +192,7 @@ export function createStore(dbPath, vault, now = Date.now) {
     cover_offset_ms: 'INTEGER',
     cover_token: 'TEXT',
   });
+  addOwnCaption(db);
 
   function transaction(fn) {
     db.exec('BEGIN');
@@ -187,11 +209,11 @@ export function createStore(dbPath, vault, now = Date.now) {
   function insertTargets(postId, publishAt, targets) {
     const stamp = now();
     const insert = db.prepare(`
-      INSERT INTO targets (id, post_id, account_id, platform, caption, title, made_for_kids, publish_at, status, next_run_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)
+      INSERT INTO targets (id, post_id, account_id, platform, caption, title, made_for_kids, publish_at, status, next_run_at, updated_at, own_caption)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)
     `);
     for (const target of targets) {
-      insert.run(randomUUID(), postId, target.accountId, target.platform, target.caption, target.title ?? null, target.madeForKids ? 1 : 0, publishAt, stamp, stamp);
+      insert.run(randomUUID(), postId, target.accountId, target.platform, target.caption, target.title ?? null, target.madeForKids ? 1 : 0, publishAt, stamp, stamp, target.ownCaption ? 1 : 0);
     }
   }
 
@@ -305,6 +327,42 @@ export function createStore(dbPath, vault, now = Date.now) {
 
     deleteUserSessions(userId, exceptHash = null) {
       db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash IS NOT ?').run(userId, exceptHash);
+    },
+
+    // The same browser may come back under another login, so the newest one owns its address.
+    savePushSubscription({ endpoint, sessionHash, p256dh, auth }) {
+      db.prepare(`
+        INSERT INTO push_subscriptions (endpoint, session_hash, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (endpoint) DO UPDATE SET session_hash = excluded.session_hash, p256dh = excluded.p256dh, auth = excluded.auth
+      `).run(endpoint, sessionHash, p256dh, auth, now());
+    },
+
+    deletePushSubscription(endpoint, userId = null) {
+      db.prepare(`
+        DELETE FROM push_subscriptions WHERE endpoint = ?
+          AND (? IS NULL OR session_hash IN (SELECT token_hash FROM sessions WHERE user_id = ?))
+      `).run(endpoint, userId, userId);
+    },
+
+    listPushSubscriptions(userId) {
+      return db.prepare(`
+        SELECT n.endpoint, n.p256dh, n.auth FROM push_subscriptions n
+        JOIN sessions s ON s.token_hash = n.session_hash
+        JOIN users u ON u.id = s.user_id
+        WHERE s.user_id = ? AND s.expires_at > ? AND u.disabled = 0
+      `).all(userId, now());
+    },
+
+    listAdminIds() {
+      return db.prepare('SELECT id FROM users WHERE is_admin = 1 AND disabled = 0').all().map((row) => row.id);
+    },
+
+    getMeta(key) {
+      return db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value ?? null;
+    },
+
+    setMeta(key, value) {
+      db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, value);
     },
 
     createInvite(code, createdBy) {
@@ -528,7 +586,7 @@ export function createStore(dbPath, vault, now = Date.now) {
     },
 
     // A disabled person's work pauses here. Their account and data stay in place.
-    dueTargets(at, limit) {
+    dueTargets(at, limit = -1) {
       return db.prepare(`
         ${TARGET_SELECT}
         LEFT JOIN users u ON u.id = p.user_id

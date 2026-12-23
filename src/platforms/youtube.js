@@ -97,7 +97,7 @@ export function createYouTube(config) {
         case 'handed_off': {
           const data = await call(`${apiUrl}/videos?part=status&id=${target.remote_id}`, { headers });
           const video = data.items?.[0];
-          if (!video) throw new PermanentError("The video wasn't found on YouTube. It may have been deleted in YouTube Studio.");
+          if (!video) throw restartError("The video wasn't found on YouTube. It may have been deleted in YouTube Studio. Retry uploads it again.");
           const { uploadStatus, privacyStatus, failureReason, rejectionReason } = video.status;
           if (uploadStatus === 'failed' || uploadStatus === 'rejected') {
             throw restartError(`YouTube rejected the video (${failureReason ?? rejectionReason ?? uploadStatus}).`);

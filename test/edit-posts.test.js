@@ -191,8 +191,10 @@ test('when one platform refuses the change, the others keep it and saving again 
   assert.match(first.data.error, /YouTube Kanal Uji kept the old version: Forbidden for now/);
   assert.equal(byPlatform(h, postId, 'instagram').caption, 'Baru');
   assert.equal(byPlatform(h, postId, 'youtube').caption, 'Lama');
-  assert.equal(h.store.getPostFor(h.ownerId, postId).caption, 'Lama', 'the post keeps its old caption until everything changed');
+  assert.equal(h.store.getPostFor(h.ownerId, postId).caption, 'Baru', 'the post says what most of it now says');
   assert.ok(byPlatform(h, postId, 'youtube').next_run_at <= h.clock.at, 'the scheduler is free to carry on');
+  const shown = (await h.api('/api/posts')).data.posts[0].targets;
+  assert.deepEqual(shown.map((target) => [target.platform, target.behind]), [['instagram', false], ['youtube', true]], 'the one left behind is marked');
   await h.settle();
 
   const second = await h.api(`/api/posts/${postId}`, { method: 'PATCH', body: { caption: 'Baru' } });
@@ -207,4 +209,42 @@ test('moving a post does not count it against its own daily limit', () => withHa
   const res = await h.api(`/api/posts/${postId}`, { method: 'PATCH', body: { publishAt: h.clock.at + 4 * HOUR } });
   assert.equal(res.status, 200);
   assert.equal(h.store.countNear(h.accounts.instagram, h.clock.at + 4 * HOUR, 24 * HOUR, postId), 0);
+}));
+
+test('after a change only some accounts took, a different caption still reaches every account', () => withHarness(async (h) => {
+  const at = h.clock.at + 5 * HOUR;
+  const postId = postOf(h, await h.schedule({ platform: 'facebook', at, caption: 'A' }));
+  await h.api(`/api/posts/${postId}/targets`, { method: 'POST', body: { targets: [{ accountId: h.accounts.instagram }] } });
+  await h.settle();
+  h.mock.failNext('DELETE', 500, { error: { message: 'boom', code: 2 } });
+  assert.equal((await h.api(`/api/posts/${postId}`, { method: 'PATCH', body: { caption: 'B', publishAt: at + HOUR } })).status, 502);
+  await h.settle();
+  const [post] = (await h.api('/api/posts')).data.posts;
+  assert.equal(post.publishAt, at + HOUR);
+  assert.deepEqual(post.targets.map((target) => [target.platform, target.publishAt - at, target.behind]), [['facebook', 0, true], ['instagram', HOUR, false]]);
+
+  assert.equal((await h.api(`/api/posts/${postId}`, { method: 'PATCH', body: { caption: 'C' } })).status, 200);
+  await h.settle();
+  for (const platform of ['facebook', 'instagram']) {
+    assert.equal(byPlatform(h, postId, platform).caption, 'C');
+    assert.equal(byPlatform(h, postId, platform).publish_at, at + HOUR);
+  }
+}));
+
+test('when nothing changed anywhere, the post keeps saying what is really scheduled', () => withHarness(async (h) => {
+  const postId = postOf(h, await h.schedule({ platform: 'facebook', at: h.clock.at + 5 * HOUR, caption: 'A' }));
+  await h.settle();
+  h.mock.failNext('DELETE', 500, { error: { message: 'boom', code: 2 } });
+  assert.equal((await h.api(`/api/posts/${postId}`, { method: 'PATCH', body: { caption: 'B' } })).status, 502);
+  assert.equal(h.store.getPostFor(h.ownerId, postId).caption, 'A');
+}));
+
+test('a post Airslot lost track of is changed on the platform too, and followed again', () => withHarness(async (h) => {
+  const at = h.clock.at + 5 * HOUR;
+  const id = await h.schedule({ platform: 'youtube', at, caption: 'A', title: 'Judul' });
+  await h.settle();
+  h.store.patchTarget(id, { status: 'failed', stage: { ...h.target(id).stage, failedFrom: 'handed_off', restart: false }, error: 'x', next_run_at: null });
+  assert.equal((await h.api(`/api/posts/${postOf(h, id)}`, { method: 'PATCH', body: { caption: 'B' } })).status, 200);
+  assert.equal(h.target(id).status, 'handed_off');
+  assert.equal([...h.mock.state.videos.values()][0].description, 'B');
 }));
