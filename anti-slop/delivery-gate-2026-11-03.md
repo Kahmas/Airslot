@@ -238,3 +238,7 @@ The rest of the full audit, 23 December 2026 (its items 9 to 17):
 - Clicked in demo mode: upload, caption, title, made for kids, one account off, a cover frame and a time, then reload (all of it came back, with the video) and Schedule (the draft was gone afterward). Opening and closing a post, removing the last post of a chosen day, and losing and regaining the connection.
 - R-03: no overflow at 320, 375, and 1280px. R-25 and R-34: no text under 4.5:1 on Schedule, New post, and two Guide pages at 320px and 1280px in dark. R-02: no em dashes. Console: only connection errors from stopping the server on purpose.
 - Not seen: a real TikTok send cut off by a restart, which is covered by tests against the stand-in.
+
+Guide, Add a person, Part 5, 23 December 2026:
+
+- The Cloudflare steps now match its new menus, written down while creating the alert there, and end with sending a test email. Checked in demo mode at 1024 and 320px: no overflow, no em dashes, no new console errors.

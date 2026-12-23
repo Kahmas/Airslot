@@ -302,9 +302,13 @@ export function viewGuide(view, sub, { h, appState, toast }) {
         body: [
           steps(
             ['Open the Cloudflare dashboard:', pageRow('https://dash.cloudflare.com/', 'the Cloudflare dashboard')],
-            ['Go to ', b('Alerts'), ', then ', b('Platform Notifications'), ', and click ', b('Create a Notification'), '.'],
-            ['Find ', b('Tunnel Health Alert'), ' and click ', b('Select'), '.'],
-            ['Give it a name, add your email, and click ', b('Create'), '.'],
+            ['Click the bell at the top right to open ', b('Notifications'), ', then click ', b('Create a notification'), '.'],
+            ['Choose ', b('Availability & performance'), ', then ', b('Tunnel health alert'), '. It is near the end of the list.'],
+            ['Under ', b('Cloudflare Tunnels'), ', pick the tunnel your server uses. Leave ', b('Notify on'), ' as it is to hear when the server goes down and when it is back. Click ', b('Next'), '.'],
+            ['Give the alert a name and click ', b('Next'), '.'],
+            ['Click ', b('Add email recipient'), ', type your email, and click ', b('Next'), '.'],
+            ['Leave ', b('Silence this notification'), ' off and click ', b('Save'), '.'],
+            ['To check that the email arrives, click the three dots beside the alert, then ', b('Test'), ' and ', b('Confirm'), '. If you don\'t see it, look in your spam folder.'],
           ),
           note('Cloudflare includes this alert with its Zero Trust plans, and it only covers a server behind a Cloudflare Tunnel. Its menu names change from time to time, so yours may differ slightly.'),
         ],
