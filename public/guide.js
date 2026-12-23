@@ -199,12 +199,16 @@ export function viewGuide(view, sub, { h, appState, toast }) {
           see('your post on the ', h('a', { href: '#/schedule' }, 'Schedule page'), ', with a line for each account.'),
           note(b('Which videos fit: '), 'MP4 or MOV, vertical (9:16), 3 to 90 seconds fits every platform. If a video doesn\'t fit one, that account switches off by itself and says why. The others still work.'),
           note(b('A different caption for one account: '), 'open the custom caption line under that account in Publish to.'),
+          note(b('Not finished yet? '), 'What you filled in is still there after you reload the page. It is gone once you close the tab or log out, and a video you never schedule is removed after about a day.'),
         ],
       },
       {
         title: 'Read the Schedule page',
         intro: 'Each account in a post has its own status, so one can fail while the others go out. Anything that needs you also appears under Needs attention at the top.',
-        body: h('dl', { class: 'keys' }, statuses.flatMap(([name, text]) => [h('dt', {}, name), h('dd', {}, text)])),
+        body: [
+          note(b('On a phone: '), 'each post shows its statuses in one line, such as "3 Queued". Tap that line to see the accounts and the buttons.'),
+          h('dl', { class: 'keys' }, statuses.flatMap(([name, text]) => [h('dt', {}, name), h('dd', {}, text)])),
+        ],
       },
       {
         title: 'Change a post',
@@ -1014,6 +1018,7 @@ export function viewGuide(view, sub, { h, appState, toast }) {
         fix('Retrying', 'A platform had a temporary problem.', 'Wait. Airslot tries a few more times, and shows Failed with the reason if it still does not work.'),
         fix("reached YouTube's daily upload limit", 'YouTube limits how many videos one channel can upload in about 24 hours. Videos uploaded in YouTube Studio count too.', 'Nothing to do. Airslot tries again every 3 hours until the publish time. If the time comes too close first, it shows Failed: click Retry the next day. A channel verified at youtube.com/verify gets a higher limit.'),
         fix('at most 5 drafts waiting in your inbox', 'TikTok limits how many videos can wait in one inbox in 24 hours.', 'Open the Inbox tab in the TikTok app and post the ones waiting there, then click Retry.'),
+        fix('The connection broke off while this was being sent', 'The server or its connection stopped in the middle of sending a TikTok draft, so it may or may not have arrived.', 'Look in the Inbox tab of the TikTok app. If the draft is there, post it and click Cancel in Airslot. If not, click Retry.'),
         fix("wasn't posted from your TikTok inbox within 3 days", 'Airslot stops waiting for a TikTok draft after 3 days.', 'If its notification is still in the Inbox tab of the TikTok app, post it from there. Otherwise click Retry to send a new one.'),
         fix("Edit or Add accounts is missing on a post", 'A post can only change until a minute before its time, and only while no part of it is live.', 'Make a new post with the same video instead.'),
         fix('kept the old version, or Still set to the earlier version', 'One platform refused the change, and the others took it.', 'Read the reason in the message, then click Edit and Save changes again. The accounts that already changed stay as they are.'),

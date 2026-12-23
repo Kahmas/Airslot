@@ -141,3 +141,19 @@ test('leftover partial files are cleared on startup, and finished videos are kep
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('New post can pick up its video again after a reload, until it is scheduled', async () => {
+  const { data } = await h.upload(sampleVideo());
+  const again = await h.api(`/api/videos/${data.video.id}`);
+  assert.equal(again.status, 200);
+  assert.deepEqual(again.data, { ...data, hasCover: false });
+
+  await h.api(`/api/videos/${data.video.id}/cover`, { method: 'POST', body: { atMs: 500 } });
+  assert.equal((await h.api(`/api/videos/${data.video.id}`)).data.hasCover, true);
+
+  const other = await h.addUser('nosy');
+  assert.equal((await h.api(`/api/videos/${data.video.id}`, { as: other.cookie })).status, 404);
+
+  await h.schedule({ platform: 'instagram', at: h.clock.at + 3 * HOUR, video: data.video });
+  assert.equal((await h.api(`/api/videos/${data.video.id}`)).status, 404);
+});

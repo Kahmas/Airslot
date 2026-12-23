@@ -364,12 +364,13 @@ export async function startMockPlatforms({ now = Date.now, processingPolls = 1 }
       if (tt.tooManyPending) return tiktokFail(res, 403, 'spam_risk_too_many_pending_share', 'User has too many pending shares.');
       // The real service fetches afterwards. Fetching here keeps the tests free of timing.
       let bytes = 0;
-      try {
+      if (!tt.neverFetches) try {
         const fetched = await fetch(source.video_url, { redirect: 'manual' });
         if (fetched.status === 200) bytes = (await fetched.arrayBuffer()).byteLength;
       } catch {
         bytes = 0;
       }
+      if (tt.beforeInitAnswer) await tt.beforeInitAnswer();
       const publishId = `v_inbox_url~v2.${tt.shares.size + 1}`;
       tt.shares.set(publishId, { videoUrl: source.video_url, bytes, polls: 0, status: bytes ? null : 'FAILED', failReason: bytes ? null : 'video_pull_failed' });
       return send(res, 200, { data: { publish_id: publishId }, error: tiktokOk });

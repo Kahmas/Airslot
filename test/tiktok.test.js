@@ -213,3 +213,47 @@ test('the app tells people TikTok is open to everyone only once the admin says i
     await h.close();
   }
 });
+
+// Leaves the record the way a server that stopped mid-send does: the send went out, and its answer was never saved.
+async function cutOffMidSend(h, id) {
+  await h.advance(5 * MINUTE);
+  const { publishId, sentAt, ...stage } = h.target(id).stage;
+  assert.ok(publishId);
+  h.store.patchTarget(id, { status: 'waiting', stage: { ...stage, sending: true }, next_run_at: h.clock.at });
+}
+
+test('a send cut off before TikTok came for the video is made again, and its old link stops working', () => withHarness(async (h) => {
+  addTikTok(h);
+  h.mock.state.tiktok.neverFetches = true;
+  const id = await h.schedule({ platform: 'tiktok', at: h.clock.at + 5 * MINUTE });
+  await cutOffMidSend(h, id);
+  h.mock.state.tiktok.neverFetches = false;
+  await h.settle();
+  const [first, second] = shares(h);
+  assert.notEqual(first.videoUrl, second.videoUrl);
+  assert.equal((await fetch(first.videoUrl)).status, 404, 'the first send can no longer turn into a draft');
+  await h.advance(2 * MINUTE, POLL);
+  assert.equal(h.target(id).status, 'handed_off');
+  assert.equal(shares(h).length, 2);
+}));
+
+test('a send cut off after TikTok fetched the video asks to look in the inbox instead of sending twice', () => withHarness(async (h) => {
+  addTikTok(h);
+  const id = await h.schedule({ platform: 'tiktok', at: h.clock.at + 5 * MINUTE });
+  let seen;
+  h.mock.state.tiktok.beforeInitAnswer = () => { seen = h.target(id); };
+  await cutOffMidSend(h, id);
+  assert.equal(seen.stage.sending, true, 'the send is on record before TikTok answers');
+  assert.ok(seen.stage.fetchedAt, 'and so is the visit to the link');
+
+  h.store.patchTarget(id, { stage: seen.stage });
+  await h.settle();
+  assert.equal(shares(h).length, 1, 'nothing was sent again');
+  assert.equal(h.target(id).status, 'failed');
+  assert.match(h.target(id).error, /Look in the Inbox tab/);
+
+  await h.api(`/api/targets/${id}/retry`, { method: 'POST' });
+  await h.advance(2 * MINUTE, POLL);
+  assert.equal(shares(h).length, 2, 'Retry sends it, because the person looked');
+  assert.equal(h.target(id).status, 'handed_off');
+}));

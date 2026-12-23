@@ -228,3 +228,13 @@ Fixes from the full audit, 23 December 2026 (its items 1 to 8, chosen by the own
 - Clicked in demo mode: Cancel on a missed post (Needs attention went from 3 to 2), the Cancel text for a Not confirmed post and for an inbox draft, Edit then Save changes on a post left behind (all four accounts matched afterward), and Turn on while the browser blocks notifications (the card explains it).
 - R-03: no overflow at 320, 375, and 1280px on Schedule, Profile, and three Guide pages, and buttons are 44px tall on a phone. R-25 and R-34: no text under 4.5:1 on those pages in light or dark. R-02: no em dashes in the new text. Console: no new errors.
 - Not seen: a real notification arriving, because the test browser blocks them. The encryption matches the example in RFC 8291, and delivery is tested against a stand-in push service.
+
+The rest of the full audit, 23 December 2026 (its items 9 to 17):
+
+- Schedule on a phone: each post shows its statuses as counted pills in one line and opens on a tap. Six demo posts went from 350 to 793px tall each to 174 to 240px. It is a native disclosure, so it works by keyboard, stays open through refreshes, and is 46px tall. Computers keep the full list, because there is room.
+- A lost connection is said once, as a line under the page title with the time of the schedule being shown, and it clears itself. It used to be a new message every 10 seconds.
+- New post keeps what was filled in through a reload, in that tab only. "Accounts page" in a message is now a link. A chosen day that becomes empty says so and leads back to the full schedule. Two YouTube channels show one shared title.
+- Login page: TikTok is named, with its mark beside the other three.
+- Clicked in demo mode: upload, caption, title, made for kids, one account off, a cover frame and a time, then reload (all of it came back, with the video) and Schedule (the draft was gone afterward). Opening and closing a post, removing the last post of a chosen day, and losing and regaining the connection.
+- R-03: no overflow at 320, 375, and 1280px. R-25 and R-34: no text under 4.5:1 on Schedule, New post, and two Guide pages at 320px and 1280px in dark. R-02: no em dashes. Console: only connection errors from stopping the server on purpose.
+- Not seen: a real TikTok send cut off by a restart, which is covered by tests against the stand-in.

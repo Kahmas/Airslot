@@ -513,6 +513,10 @@ details[open] summary { margin-bottom: 8px; }
 .inbox { margin-bottom: 24px; }
 .attention-context { margin-top: 12px; font-size: 0.8125rem; color: var(--muted); }
 
+.stale-note { margin-bottom: 16px; color: var(--warn); font-size: 0.875rem; font-weight: 600; }
+.slot-more { margin-top: 8px; }
+.slot-more summary .pill { margin: 2px 6px 2px 0; vertical-align: middle; }
+
 .day-title { margin: 24px 0 12px; font-weight: 700; font-size: 1rem; letter-spacing: -0.015em; }
 .day-title:first-child { margin-top: 0; }
 

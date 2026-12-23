@@ -62,7 +62,7 @@ test('scheduling rejects missing or invalid input with a clear message', async (
   const { data } = await h.upload(sampleVideo());
   const id = data.video.id;
   const cases = [
-    [validBody('missing'), /has not been uploaded/],
+    [validBody('missing'), /no longer on the server/],
     [validBody(id, { publishAt: h.clock.at - 1 }), /at least 1 minute/],
     [validBody(id, { publishAt: 'tomorrow' }), /publish time is required/],
     [validBody(id, { targets: [] }), /at least one account/],

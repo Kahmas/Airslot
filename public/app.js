@@ -2,6 +2,7 @@ import { viewAccess } from './access.js';
 import { viewAdmin } from './admin.js';
 import { copyText } from './clipboard.js';
 import { emptyCover, renderCover } from './cover.js';
+import { readDraft, saveDraft } from './draft.js';
 import { viewGuide } from './guide.js';
 import { keepSubscription, stopNotifications } from './notifications.js';
 import { viewProfile } from './profile.js';
@@ -44,7 +45,7 @@ const dayKey = (ms) => {
 };
 
 const EMPTY_STATE = { demo: false, user: null, accounts: [], connect: {}, storage: { usedBytes: 0, limitBytes: null } };
-const emptySchedule = () => ({ posts: null, error: null, selectedDay: null, month: null, renderedMinute: null });
+const emptySchedule = () => ({ posts: null, error: null, selectedDay: null, month: null, renderedMinute: null, loadedAt: null, open: new Set() });
 
 let session = { user: null, needsSetup: false, needsSetupCode: false, needsInvite: true, demo: false, siteHost: null };
 let appState = EMPTY_STATE;
@@ -81,13 +82,16 @@ async function api(path, options = {}) {
       ...rest,
       headers: options.body ? { 'Content-Type': 'application/json' } : {},
       body: options.body ? JSON.stringify(options.body) : undefined,
-    });
+    }).catch(() => {
+    // The browser's own words for this are "Failed to fetch". It stays a TypeError, which is how callers tell it apart.
+    throw new TypeError("Airslot can't be reached right now.");
+  });
   const data = await res.json().catch(() => null);
   if (res.status === 401 && appState.user && !path.startsWith('/api/auth/')) {
     accessNotice = 'Your session ended. Log in again.';
     showLoggedOut();
   }
-  if (!res.ok) throw new Error(data?.error ?? `The server answered ${res.status}.`);
+  if (!res.ok) throw Object.assign(new Error(data?.error ?? `The server answered ${res.status}.`), { status: res.status });
   return data;
 }
 
@@ -173,6 +177,13 @@ function pageHead(title, sub) {
     h('p', { class: 'page-sub' }, sub));
 }
 
+// Turns the mention in a message into the way there.
+function withAccountsLink(text, focusKey) {
+  const [before, after] = text.split('Accounts page');
+  if (after == null) return text;
+  return [before, h('a', { href: '#/accounts', 'data-focus-key': focusKey }, 'Accounts page'), after];
+}
+
 const platformMark = (platform) => h('span', { class: 'mark', 'aria-hidden': 'true' }, PLATFORMS[platform].mark);
 
 /* ---------- New post ---------- */
@@ -193,6 +204,7 @@ function toLocalInput(ms) {
 function newDraft() {
   return {
     video: null,
+    pendingVideo: null,
     checks: null,
     upload: null,
     uploadError: null,
@@ -207,6 +219,40 @@ function newDraft() {
     formError: null,
     submitting: false,
   };
+}
+
+// The video itself is already on the server, so after a reload only the rest of the form has to come back.
+function restoreDraft() {
+  const saved = readDraft(appState.user.id);
+  if (!saved) return null;
+  const { videoId, uploading, cover, userId, turnedOff, ...fields } = saved;
+  const restored = { ...newDraft(), ...fields };
+  for (const id of turnedOff) restored.selected.delete(id);
+  if (!saved.publishAt || saved.publishAt <= Date.now()) restored.publishAt = defaultAirTime();
+  if (uploading) restored.uploadError = 'The page was reloaded before the upload finished. Add the video again.';
+  if (videoId) loadDraftVideo(restored, { id: videoId, cover });
+  return restored;
+}
+
+async function loadDraftVideo(target, pending) {
+  target.pendingVideo = pending;
+  target.upload = { loading: true };
+  try {
+    const { video, checks, hasCover } = await api(`/api/videos/${pending.id}`);
+    target.video = video;
+    target.checks = checks;
+    target.cover = { ...emptyCover(), ...(hasCover ? { ...pending.cover, url: `/api/videos/${video.id}/cover?t=${Date.now()}` } : {}) };
+    target.pendingVideo = null;
+  } catch (err) {
+    if (err.status === 404) {
+      target.pendingVideo = null;
+      target.uploadError = "The video you added is no longer here. If it isn't on the Schedule page, add it again.";
+    } else {
+      target.uploadError = "The video you added couldn't be loaded. Reload the page to try again.";
+    }
+  }
+  target.upload = null;
+  target.refresh?.();
 }
 
 function suggestedTitle(caption) {
@@ -246,6 +292,7 @@ function sendChunk(uploadId, piece, offset, upload, onProgress) {
 }
 
 function uploadLabel(upload) {
+  if (upload.loading) return 'Loading your video...';
   if (upload.processing) return 'Checking the video specs...';
   if (upload.retrying) return 'Connection dropped, retrying...';
   return `Uploading ${Math.round(upload.progress * 100)}%`;
@@ -270,6 +317,7 @@ async function uploadVideo(file) {
   target.upload = upload;
   target.uploadError = null;
   target.video = null;
+  target.pendingVideo = null;
   target.checks = null;
   target.cover = emptyCover();
   target.refresh?.();
@@ -339,8 +387,8 @@ function renderStage(refresh) {
       h('div', { class: 'tile' },
         h('div', { class: 'upload-status' },
           h('p', { class: 'upload-label' }, uploadLabel(draft.upload)),
-          h('progress', { class: 'progress', max: 100, value: percent, 'aria-label': 'Upload progress' }),
-          !draft.upload.processing && h('button', { class: 'btn btn-secondary btn-small', type: 'button', onclick: () => draft.upload?.cancel() }, 'Cancel upload'))));
+          !draft.upload.loading && h('progress', { class: 'progress', max: 100, value: percent, 'aria-label': 'Upload progress' }),
+          !draft.upload.processing && !draft.upload.loading && h('button', { class: 'btn btn-secondary btn-small', type: 'button', onclick: () => draft.upload?.cancel() }, 'Cancel upload'))));
   }
 
   if (draft.video) {
@@ -402,6 +450,7 @@ function renderDestination(account, refreshAction) {
 
   const extras = [];
   if (account.platform === 'youtube') {
+    const sharesTitle = appState.accounts.filter((other) => other.platform === 'youtube').length > 1;
     extras.push(
       h('div', { class: 'field' },
         h('label', { htmlFor: `title-${account.id}` }, 'YouTube title'),
@@ -413,16 +462,23 @@ function renderDestination(account, refreshAction) {
           'data-youtube-title': true,
           oninput: (event) => {
             draft.title = event.target.value;
+            document.querySelectorAll('[data-youtube-title]').forEach((input) => {
+              if (input !== event.target) input.value = draft.title;
+            });
             draft.formError = null;
             refreshAction();
           },
         }),
-        h('span', { class: 'field-hint' }, 'Filled from the first line of the caption. Vertical videos up to 3 minutes become Shorts automatically.')),
+        h('span', { class: 'field-hint' }, `Filled from the first line of the caption. Vertical videos up to 3 minutes become Shorts automatically.${sharesTitle ? ' Your YouTube channels share this title.' : ''}`)),
       h('label', { class: 'check-row' },
         h('input', {
           type: 'checkbox',
           checked: draft.madeForKids,
-          onchange: (event) => { draft.madeForKids = event.target.checked; },
+          'data-made-for-kids': true,
+          onchange: (event) => {
+            draft.madeForKids = event.target.checked;
+            document.querySelectorAll('[data-made-for-kids]').forEach((input) => { input.checked = draft.madeForKids; });
+          },
         }),
         'This video is made for kids'),
     );
@@ -465,12 +521,12 @@ function renderDestination(account, refreshAction) {
         },
       })),
     notes.length > 0 && h('ul', { class: 'dest-notes' },
-      notes.map((note) => h('li', { class: `note-${note.level}` }, note.text))),
+      notes.map((note) => h('li', { class: `note-${note.level}` }, withAccountsLink(note.text)))),
     !blocked && h('div', { class: 'dest-extra' }, extras));
 }
 
 function viewCompose() {
-  draft ??= newDraft();
+  draft ??= restoreDraft() ?? newDraft();
   const media = h('div', { class: 'stage-wrap' });
   const button = h('button', { class: 'btn btn-primary', type: 'submit' });
   const summary = h('p', { class: 'action-summary' });
@@ -484,7 +540,7 @@ function viewCompose() {
   function refreshAction() {
     const chosen = currentSelection();
     let why = null;
-    if (draft.upload) why = 'Waiting for the upload to finish.';
+    if (draft.upload) why = draft.upload.loading ? 'Loading your video...' : 'Waiting for the upload to finish.';
     else if (!draft.video) why = 'Add a video to continue.';
     else if (draft.cover.saving) why = 'Saving the cover...';
     else if (chosen.length === 0) why = 'Turn on at least one account.';
@@ -621,6 +677,7 @@ function viewCompose() {
         });
         toast(draft.publishNow ? `Publishing to ${plural(targets.length, 'account')} now.` : `Scheduled for ${formatWhen(draft.publishAt)}.`);
         draft = null;
+        saveDraft(null);
         location.hash = '#/schedule';
       } catch (err) {
         draft.submitting = false;
@@ -750,13 +807,17 @@ function retryWords(target) {
   return target.status === 'missed' ? 'Publish now' : 'Retry';
 }
 
+function statusOf(target) {
+  if (target.error && ACTIVE.has(target.status)) return { label: 'Retrying', tone: 'warn' };
+  if (isInInbox(target)) return { label: 'In inbox', tone: 'active' };
+  if (target.mayStillGoLive) return { label: 'Not confirmed', tone: 'warn' };
+  return STATUS[target.status];
+}
+
 // The same account can also show in a card at the top, so `place` keeps the two apart when focus returns after a refresh.
 function renderTarget(target, { place = 'slot', detail = targetDetail(target) } = {}) {
-  const retrying = target.error && ACTIVE.has(target.status);
   const inInbox = isInInbox(target);
-  const status = retrying ? { label: 'Retrying', tone: 'warn' }
-    : inInbox ? { label: 'In inbox', tone: 'active' }
-      : target.mayStillGoLive ? { label: 'Not confirmed', tone: 'warn' } : STATUS[target.status];
+  const status = statusOf(target);
   const platform = PLATFORMS[target.platform].name;
   const label = `${platform} ${target.accountName}`;
 
@@ -794,7 +855,7 @@ function renderTarget(target, { place = 'slot', detail = targetDetail(target) } 
           if (ok) targetAction(`/api/targets/${target.id}/cancel`, `Canceled the post on ${label}.`);
         },
       }, 'Cancel')),
-    detail && h('span', { class: 'target-detail' }, detail),
+    detail && h('span', { class: 'target-detail' }, withAccountsLink(detail, `${place}-accounts-${target.id}`)),
     target.behind && h('span', { class: 'target-detail target-behind' },
       `Still set to the earlier version, for ${formatWhen(target.publishAt)}. Click Edit, then Save changes, to try the change again.`),
     target.coverNote && h('span', { class: 'target-detail target-cover-note' }, target.coverNote));
@@ -924,6 +985,31 @@ function openAddAccounts(post) {
   });
 }
 
+// On a phone, listing every account makes a week of posts many screens long, so each post shows its statuses in one
+// line and opens on a tap.
+const phone = matchMedia('(max-width: 640px)');
+
+function foldOnPhone(post, content) {
+  if (!phone.matches) return content;
+  const counts = new Map();
+  for (const target of post.targets) {
+    const status = statusOf(target);
+    counts.set(status.label, { ...status, count: (counts.get(status.label)?.count ?? 0) + 1 });
+  }
+  return h('details', {
+    class: 'slot-more',
+    open: schedule.open.has(post.id),
+    ontoggle: (event) => {
+      if (event.target.open) schedule.open.add(post.id);
+      else schedule.open.delete(post.id);
+    },
+  },
+  h('summary', { 'data-focus-key': `more-${post.id}` },
+    [...counts.values()].map(({ label, tone, count }) => h('span', { class: `pill pill-${tone}` }, `${count} ${label}`)),
+    h('span', { class: 'visually-hidden' }, `Accounts of ${post.video.originalName}`)),
+  content);
+}
+
 function renderSlot(post, nowMs) {
   const settled = post.targets.every((target) => !ACTIVE.has(target.status));
   return h('article', { class: `slot ${post.publishAt < nowMs ? 'slot-past' : ''}` },
@@ -936,47 +1022,49 @@ function renderSlot(post, nowMs) {
       h('div', { class: 'slot-body' },
         h('p', { class: `slot-caption ${post.caption ? '' : 'empty'}` }, post.caption || 'No caption'),
         h('p', { class: 'slot-file' }, `${post.video.originalName}, ${formatDuration(post.video.durationSec)}`),
-        h('ul', { class: 'target-list' }, post.targets.map((target) => renderTarget(target))),
-        post.editable && h('div', { class: 'slot-actions' },
-          h('button', {
-            class: 'btn btn-secondary btn-small',
-            type: 'button',
-            'data-focus-key': `edit-${post.id}`,
-            'aria-label': `Edit the caption or time of ${post.video.originalName}`,
-            onclick: () => openEditPost(post),
-          }, 'Edit'),
-          addableAccounts(post).length > 0 && h('button', {
-            class: 'btn btn-secondary btn-small',
-            type: 'button',
-            'data-focus-key': `add-${post.id}`,
-            'aria-label': `Add accounts to ${post.video.originalName}`,
-            onclick: () => openAddAccounts(post),
-          }, 'Add accounts')),
-        settled && h('p', { class: 'slot-remove' },
-          h('span', { class: 'slot-expiry' }, `Removed from Airslot on ${shortDayFormat.format(Math.max(...post.targets.map((target) => target.publishAt)) + appState.retentionDays * 86_400_000)}.`),
-          h('button', {
-            class: 'btn btn-secondary btn-small',
-            type: 'button',
-            'data-focus-key': `remove-${post.id}`,
-            'aria-label': `Remove ${post.video.originalName} from the schedule`,
-            onclick: async () => {
-              const ok = await confirmAction({
-                title: 'Remove from the schedule?',
-                text: post.targets.some((target) => target.mayStillGoLive)
-                  ? "The record and the video file are deleted from this app. A post marked Not confirmed can still go live on its platform. Cancel it first if you don't want that."
-                  : 'The record and the video file are deleted from this app. Posts that already went live stay on the platforms.',
-                okLabel: 'Remove',
-              });
-              if (!ok) return;
-              try {
-                await api(`/api/posts/${post.id}`, { method: 'DELETE' });
-                toast('Removed from the schedule.');
-                await loadSchedule();
-              } catch (err) {
-                toast(err.message);
-              }
-            },
-          }, 'Remove from schedule')))));
+        foldOnPhone(post, [
+          h('ul', { class: 'target-list' }, post.targets.map((target) => renderTarget(target))),
+          post.editable && h('div', { class: 'slot-actions' },
+            h('button', {
+              class: 'btn btn-secondary btn-small',
+              type: 'button',
+              'data-focus-key': `edit-${post.id}`,
+              'aria-label': `Edit the caption or time of ${post.video.originalName}`,
+              onclick: () => openEditPost(post),
+            }, 'Edit'),
+            addableAccounts(post).length > 0 && h('button', {
+              class: 'btn btn-secondary btn-small',
+              type: 'button',
+              'data-focus-key': `add-${post.id}`,
+              'aria-label': `Add accounts to ${post.video.originalName}`,
+              onclick: () => openAddAccounts(post),
+            }, 'Add accounts')),
+          settled && h('p', { class: 'slot-remove' },
+            h('span', { class: 'slot-expiry' }, `Removed from Airslot on ${shortDayFormat.format(Math.max(...post.targets.map((target) => target.publishAt)) + appState.retentionDays * 86_400_000)}.`),
+            h('button', {
+              class: 'btn btn-secondary btn-small',
+              type: 'button',
+              'data-focus-key': `remove-${post.id}`,
+              'aria-label': `Remove ${post.video.originalName} from the schedule`,
+              onclick: async () => {
+                const ok = await confirmAction({
+                  title: 'Remove from the schedule?',
+                  text: post.targets.some((target) => target.mayStillGoLive)
+                    ? "The record and the video file are deleted from this app. A post marked Not confirmed can still go live on its platform. Cancel it first if you don't want that."
+                    : 'The record and the video file are deleted from this app. Posts that already went live stay on the platforms.',
+                  okLabel: 'Remove',
+                });
+                if (!ok) return;
+                try {
+                  await api(`/api/posts/${post.id}`, { method: 'DELETE' });
+                  toast('Removed from the schedule.');
+                  await loadSchedule();
+                } catch (err) {
+                  toast(err.message);
+                }
+              },
+            }, 'Remove from schedule')),
+        ]))));
 }
 
 function renderAttention(posts) {
@@ -1076,6 +1164,21 @@ function renderTimeline(posts, nowMs) {
     // A post from before midnight stays until it is settled. TikTok drafts have their own card for that.
     : posts.filter((post) => post.publishAt >= startOfToday || post.targets.some((target) => ACTIVE.has(target.status) && !isInInbox(target)));
 
+  if (visible.length === 0 && schedule.selectedDay) {
+    return statePanel(
+      `Nothing on ${formatDay(new Date(...schedule.selectedDay.split('-')).getTime())}`,
+      'The videos of that day were removed or moved to another day.',
+      h('button', {
+        class: 'btn btn-secondary',
+        type: 'button',
+        onclick: () => {
+          schedule.selectedDay = null;
+          renderSchedule();
+        },
+      }, 'Show the full schedule'),
+    );
+  }
+
   if (visible.length === 0) {
     return statePanel(
       'Nothing scheduled from today onward',
@@ -1156,7 +1259,9 @@ function renderSchedule() {
       h('aside', { class: 'schedule-side' }, renderMonth(schedule.posts)));
   }
 
-  view.replaceChildren(pageHead('Schedule', sub), content);
+  const stale = schedule.error && schedule.posts
+    && h('p', { class: 'stale-note', role: 'status' }, `${schedule.error} This is the schedule from ${formatTime(schedule.loadedAt)}. It updates by itself once the connection is back.`);
+  view.replaceChildren(...[pageHead('Schedule', sub), stale, content].filter(Boolean));
   if (focusKey) view.querySelector(`[data-focus-key="${CSS.escape(focusKey)}"]`)?.focus();
 }
 
@@ -1165,15 +1270,17 @@ async function loadSchedule() {
     const { posts } = await api('/api/posts');
     const minute = Math.floor(Date.now() / 60_000);
     // The now-line has to keep moving even when no status changed.
-    const changed = JSON.stringify(posts) !== JSON.stringify(schedule.posts) || minute !== schedule.renderedMinute;
+    const changed = JSON.stringify(posts) !== JSON.stringify(schedule.posts) || minute !== schedule.renderedMinute || schedule.error;
     schedule.posts = posts;
     schedule.error = null;
+    schedule.loadedAt = Date.now();
     schedule.renderedMinute = minute;
     if (changed) renderSchedule();
   } catch (err) {
+    // It tries again every few seconds, so this is said once on the page, not in a new message each time.
+    const changed = err.message !== schedule.error;
     schedule.error = err.message;
-    if (!schedule.posts) renderSchedule();
-    else toast(`Couldn't refresh the schedule. ${err.message}`);
+    if (changed) renderSchedule();
   }
 }
 
@@ -1183,7 +1290,11 @@ function viewSchedule() {
   const timer = setInterval(() => {
     if (!document.hidden) loadSchedule();
   }, POLL_MS);
-  return () => clearInterval(timer);
+  phone.addEventListener('change', renderSchedule);
+  return () => {
+    clearInterval(timer);
+    phone.removeEventListener('change', renderSchedule);
+  };
 }
 
 /* ---------- Accounts ---------- */
@@ -1413,6 +1524,7 @@ function showLoggedOut() {
   stopView = null;
   appState = EMPTY_STATE;
   draft = null;
+  saveDraft(null);
   schedule = emptySchedule();
   session = { ...session, user: null };
   paintShell();
@@ -1525,6 +1637,17 @@ async function start() {
     return;
   }
   window.addEventListener('hashchange', route);
+  // Phones drop pages in the background without a reload, so the draft is kept on the way out of view too.
+  const keepDraft = () => {
+    if (draft) saveDraft(draft, appState.user?.id, appState.accounts);
+  };
+  window.addEventListener('pagehide', keepDraft);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) keepDraft();
+  });
+  window.addEventListener('beforeunload', (event) => {
+    if (draft?.upload && !draft.upload.loading) event.preventDefault();
+  });
   route();
 }
 

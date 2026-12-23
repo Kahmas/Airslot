@@ -494,13 +494,21 @@ export function createStore(dbPath, vault, now = Date.now) {
       `).get(token) ?? null;
     },
 
+    // Remembers that TikTok came for the video, which is all there is to go on if its answer never arrives.
+    markMediaFetched(token) {
+      db.prepare(`
+        UPDATE targets SET stage = json_set(stage, '$.fetchedAt', ?)
+        WHERE platform = 'tiktok' AND status = 'waiting' AND json_extract(stage, '$.mediaToken') = ?
+      `).run(now(), token);
+    },
+
     // Uploaded videos that never made it into a post, such as ones replaced in the form.
-    removeUnusedVideos(userId, olderThan) {
+    removeUnusedVideos(olderThan) {
       const rows = db.prepare(`
         SELECT v.id, v.file_name FROM videos v
         LEFT JOIN posts p ON p.video_id = v.id
-        WHERE v.user_id = ? AND v.created_at < ? AND p.id IS NULL
-      `).all(userId, olderThan);
+        WHERE v.created_at < ? AND p.id IS NULL
+      `).all(olderThan);
       for (const row of rows) db.prepare('DELETE FROM videos WHERE id = ?').run(row.id);
       return rows;
     },

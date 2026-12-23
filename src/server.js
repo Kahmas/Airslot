@@ -155,7 +155,7 @@ export function createApp({ config, store, scheduler, platforms, notifier, now =
   notifier.register(app);
   registerAdmin(app, { config, store, requireAdmin: auth.requireAdmin, videosDir });
   clearAbandonedUploads(videosDir);
-  registerUploads(app, { config, store, videosDir, now, removeVideoFiles });
+  registerUploads(app, { config, store, videosDir, now });
 
   app.get('/api/state', (req, res) => {
     const pending = flashes.get(req.user.id) ?? null;
@@ -220,6 +220,7 @@ export function createApp({ config, store, scheduler, platforms, notifier, now =
     const token = req.params.file.match(/^([A-Za-z0-9_-]{32}).mp4$/)?.[1];
     const video = token ? store.videoForOpenMediaLink(token) : null;
     if (!video) return res.status(404).type('text').send('Not found.');
+    store.markMediaFetched(token);
     res.set('Cache-Control', 'no-store');
     res.sendFile(video.file_name, { root: videosDir, cacheControl: false });
   });
@@ -271,7 +272,7 @@ export function createApp({ config, store, scheduler, platforms, notifier, now =
     const { videoId, caption = '', publishNow = false, targets } = req.body ?? {};
     const publishAt = publishNow === true ? now() : req.body?.publishAt;
     const video = store.getVideoFor(req.user.id, String(videoId));
-    if (!video) throw new HttpError(422, 'The video has not been uploaded.');
+    if (!video) throw new HttpError(422, 'This video is no longer on the server. A video that is not scheduled is removed after a day, so add it again.');
     if (typeof caption !== 'string') throw new HttpError(422, 'The caption is not valid.');
     if (!Number.isFinite(publishAt)) throw new HttpError(422, 'A publish time is required.');
     if (publishNow !== true && publishAt < now() + MIN_LEAD_MS) throw new HttpError(422, 'The publish time must be at least 1 minute from now.');

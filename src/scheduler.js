@@ -6,6 +6,7 @@ import { coverFile, videoFiles } from './store.js';
 
 const MINUTE = 60_000;
 const SWEEP_EVERY_MS = 60 * MINUTE;
+const UNUSED_VIDEO_MS = 24 * 60 * MINUTE;
 const BACKOFF_MS = [MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE];
 const RECHECK_MS = 30 * MINUTE;
 const HEARTBEAT_MS = MINUTE;
@@ -23,14 +24,17 @@ export function createScheduler({ store, platforms, config, now = Date.now, log 
   let lastSweep = -Infinity;
   let lastBeat = -Infinity;
 
+  const removeFiles = (video) => {
+    for (const file of videoFiles(video)) rmSync(path.join(videosDir, file), { force: true });
+  };
+
   // Only ever touches this server's record and file. Nothing here calls a platform, so what went live stays live.
-  function sweepOldPosts() {
+  function sweep() {
     for (const postId of store.expiredPostIds(now() - config.retention.postMs)) {
       const orphan = store.deletePost(postId);
-      if (orphan) {
-        for (const file of videoFiles(orphan)) rmSync(path.join(videosDir, file), { force: true });
-      }
+      if (orphan) removeFiles(orphan);
     }
+    for (const video of store.removeUnusedVideos(now() - UNUSED_VIDEO_MS)) removeFiles(video);
   }
 
   const ctx = {
@@ -41,6 +45,7 @@ export function createScheduler({ store, platforms, config, now = Date.now, log 
     coverUrl: (target) => `${config.baseUrl}/covers/${target.cover_token}.jpg`,
     mediaUrl: (token) => `${config.baseUrl}/media/${token}.mp4`,
     loadAccount: (accountId) => store.getAccount(accountId),
+    saveStage: (targetId, stage) => store.patchTarget(targetId, { stage }),
     saveAccessToken: (accountId, token, expiresAt, refreshToken) => store.saveAccessToken(accountId, token, expiresAt, refreshToken),
   };
 
@@ -120,7 +125,7 @@ export function createScheduler({ store, platforms, config, now = Date.now, log 
     if (now() - lastSweep >= SWEEP_EVERY_MS) {
       lastSweep = now();
       try {
-        sweepOldPosts();
+        sweep();
       } catch (err) {
         log.error(err);
       }

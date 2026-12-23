@@ -88,7 +88,7 @@ test('nobody can post another person\'s video, or post to another person\'s acco
     body: { videoId: mine.video.id, caption: '', publishAt: h.clock.at + HOUR, targets: [{ accountId: h.accounts.instagram }] },
   });
   assert.equal(stolenVideo.status, 422);
-  assert.match(stolenVideo.data.error, /has not been uploaded/);
+  assert.match(stolenVideo.data.error, /no longer on the server/);
 
   const stolenAccount = await h.api('/api/posts', {
     as: other.cookie,
@@ -202,22 +202,18 @@ test('finished videos count toward the limit, and removing the post frees the sp
   assert.equal((await h.api('/api/state')).data.storage.limitBytes, null, 'admin accounts show no limit');
 });
 
-test('a video that never became a post is cleaned up a day later, and only then', async () => {
+test('a video that never became a post is cleaned up a day later, even if its owner never comes back', async () => {
   const person = await h.addUser('leaves-drafts');
   const { data } = await h.upload(sampleVideo(), 'unused.mp4', person.cookie);
   const file = path.join(videosDir(), `${data.video.id}.mp4`);
   assert.ok(existsSync(file));
 
-  const newer = async () => {
-    const started = await h.api('/api/uploads', { as: person.cookie, method: 'POST', body: { fileName: 'next.mp4', size: 10 } });
-    await h.api(`/api/uploads/${started.data.id}`, { as: person.cookie, method: 'DELETE' });
-  };
-
-  await newer();
+  h.clock.at += 2 * HOUR;
+  await h.scheduler.tick();
   assert.ok(existsSync(file), 'still within the day');
 
-  h.clock.at += DAY + HOUR;
-  await newer();
+  h.clock.at += DAY;
+  await h.scheduler.tick();
   assert.ok(!existsSync(file));
   assert.equal((await h.api('/api/state', { as: person.cookie })).data.storage.usedBytes, 0);
 });
@@ -239,8 +235,7 @@ test('a video used by a post is never cleaned up as unused', async () => {
   assert.equal(created.status, 201);
 
   h.clock.at += 2 * DAY;
-  const started = await h.api('/api/uploads', { as: person.cookie, method: 'POST', body: { fileName: 'next.mp4', size: 10 } });
-  await h.api(`/api/uploads/${started.data.id}`, { as: person.cookie, method: 'DELETE' });
+  await h.scheduler.tick();
   assert.ok(existsSync(path.join(videosDir(), `${data.video.id}.mp4`)));
 });
 

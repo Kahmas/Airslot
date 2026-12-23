@@ -11,7 +11,6 @@ import { checkVideo, makeThumbnail, moveMoovToFront, probeVideo } from './video-
 const ALLOWED_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi']);
 const TEMP_SUFFIX = '.upload';
 const IDLE_LIMIT_MS = 60 * 60_000;
-const UNUSED_VIDEO_MS = 24 * 3_600_000;
 
 // Uploads can't resume across a restart, so anything left behind is dead weight.
 export function clearAbandonedUploads(videosDir) {
@@ -33,7 +32,7 @@ function videoView(video) {
 
 const gigabytes = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
-export function registerUploads(app, { config, store, videosDir, now, removeVideoFiles }) {
+export function registerUploads(app, { config, store, videosDir, now }) {
   const sessions = new Map();
   const { chunkBytes } = config.upload;
   const tooLarge = `The file is larger than the ${Math.round(config.maxUploadBytes / 1048576)} MB limit.`;
@@ -63,7 +62,6 @@ export function registerUploads(app, { config, store, videosDir, now, removeVide
     for (const session of sessions.values()) {
       if (!session.busy && now() - session.touchedAt > IDLE_LIMIT_MS) discard(session);
     }
-    for (const video of store.removeUnusedVideos(req.user.id, now() - UNUSED_VIDEO_MS)) removeVideoFiles(video);
 
     const { fileName, size } = req.body ?? {};
     const originalName = String(fileName ?? 'video').slice(0, 200);
@@ -179,6 +177,13 @@ export function registerUploads(app, { config, store, videosDir, now, removeVide
       has_thumb: hasThumb,
     });
     res.status(201).json({ video: videoView(store.getVideoFor(req.user.id, session.id)), checks: checkVideo(info) });
+  });
+
+  // Lets New post pick up where it was after a reload. A video that is already in a post is no longer a draft.
+  app.get('/api/videos/:id', (req, res) => {
+    const video = store.getVideoFor(req.user.id, req.params.id);
+    if (!video || store.videoHasPost(video.id)) throw new HttpError(404, 'Video not found.');
+    res.json({ video: videoView(video), checks: checkVideo(video.info), hasCover: Boolean(video.has_cover) });
   });
 
   app.delete('/api/uploads/:id', (req, res) => {

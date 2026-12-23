@@ -53,7 +53,7 @@ What the app does for you:
 - An admin can reset someone's password. There is no email on an account, so this is the only way back in for a member.
 - If the admin loses their own password, run `sudo /opt/airslot/reset-password USERNAME` on the server. Locally, run `node src/reset-password.js USERNAME`.
 - Login attempts are limited per username and per address, and sign-up attempts per address.
-- A video that never became a post is removed after about a day, the next time that person starts an upload.
+- A video that never became a post is removed after about a day.
 - One login can hold accounts from several Facebook logins and Google accounts. **Use another browser profile** on the Accounts page makes a link to paste into the browser profile where the other account is logged in, so nobody has to log out. It needs no Airslot login there, works once, lasts 15 minutes, and names the Airslot login that receives the account before anything happens. Whoever follows it attaches their account to the person who made it, so it should not be shared. The Guide shows the steps. Past the account limit, a sign-in connects what fits and names what it left out. Connecting an existing account again only refreshes it, so it still works at the limit, and a lower limit leaves connected accounts in place.
 - When someone's storage is full, new uploads are refused with a message, and posts already scheduled still go out. A limit lower than what someone already uses keeps their videos and only stops new uploads. The limits can add up to more than the disk holds, so watch the free space shown on the Admin page.
 

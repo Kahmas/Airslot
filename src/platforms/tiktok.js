@@ -101,6 +101,16 @@ export function createTikTok(config) {
     throw restartError(`TikTok didn't take the video: ${FAILURE_TEXT[reason] ?? reason ?? 'no reason given'}.`);
   }
 
+  // Sending again could put a second draft in the inbox. As long as TikTok hasn't fetched the video, a new link
+  // settles it, because the old one stops working and the first send can't become a draft anymore.
+  function afterInterruption(stage, now) {
+    if (stage.fetchedAt) {
+      throw restartError('The connection broke off while this was being sent, so TikTok may already have it. Look in the Inbox tab of the TikTok app first. If the draft is there, post it and click Cancel here. If not, click Retry.');
+    }
+    const { sending, mediaToken, ...kept } = stage;
+    return { stage: kept, next_run_at: now };
+  }
+
   return {
     async step(target, account, ctx) {
       const now = ctx.now();
@@ -111,7 +121,10 @@ export function createTikTok(config) {
           if (now < target.publish_at) return { next_run_at: target.publish_at };
           // TikTok may fetch the video as soon as it hears of the link, so the link has to work before it is sent.
           if (!stage.mediaToken) return { stage: { ...stage, mediaToken: randomBytes(24).toString('base64url') }, next_run_at: now };
+          if (stage.sending) return afterInterruption(stage, now);
           const token = await accessToken(account, ctx);
+          // Written first, so a send cut off before TikTok's answer is saved can be told from one never made.
+          ctx.saveStage(target.id, { ...stage, sending: true });
           const data = await tiktokCall(tiktok, '/v2/post/publish/inbox/video/init/', token, {
             body: { source_info: { source: 'PULL_FROM_URL', video_url: ctx.mediaUrl(stage.mediaToken) } },
           });

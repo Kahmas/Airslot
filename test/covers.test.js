@@ -469,8 +469,7 @@ test('the cover file goes with its video in every clean-up', async () => {
     const unused = await newVideo(fresh);
     await pickFrame(unused.id, 1000, {}, fresh);
     fresh.clock.at += DAY + HOUR;
-    const started = await fresh.api('/api/uploads', { method: 'POST', body: { fileName: 'n.mp4', size: 10 } });
-    await fresh.api(`/api/uploads/${started.data.id}`, { method: 'DELETE' });
+    await fresh.scheduler.tick();
     assert.ok(!existsSync(coverPath(fresh, unused.id)));
 
     // Removed automatically after a week.
